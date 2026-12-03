@@ -95,8 +95,9 @@ namespace CicodeSim.Compiler.Codegen
             {
                 // the file's functions get new code; the others keep theirs
                 var drop = new List<FuncInfo>();
+                var edited = MatchingModules(new HashSet<string>(StringComparer.Ordinal) { key });
                 foreach (var kv in _code)
-                    if (WinPath.Key(kv.Key.File) == WinPath.Key(e.File!.Path))
+                    if (edited[kv.Key.ModuleIndex])
                         drop.Add(kv.Key);
                 foreach (var f in drop)
                     _code.Remove(f);
@@ -108,6 +109,16 @@ namespace CicodeSim.Compiler.Codegen
             Tags = TagTable.For(Unit);
             _code = new Dictionary<FuncInfo, FunctionCode>();
             return e;
+        }
+
+        /// <summary>For each of the unit's files (unit order): its path's key is one of
+        /// <paramref name="pathKeys"/>.</summary>
+        private bool[] MatchingModules(HashSet<string> pathKeys)
+        {
+            var matches = new bool[Unit.Files.Count];
+            for (int i = 0; i < matches.Length; i++)
+                matches[i] = pathKeys.Contains(WinPath.Key(Unit.Files[i].Path));
+            return matches;
         }
 
         // ------------------------------------------------------------------------ code
@@ -187,11 +198,12 @@ namespace CicodeSim.Compiler.Codegen
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (string f in files)
                 keys.Add(WinPath.Key(f));
+            var selected = MatchingModules(keys);
             var ov = new Overlay(baseProgram, Unit);
             var names = new LibraryBuilder(Unit, Tags);
             foreach (var info in Unit.Functions)
             {
-                if (!keys.Contains(WinPath.Key(info.File)))
+                if (!selected[info.ModuleIndex])
                     continue;
                 var code = Code(info, failed);
                 string? why = NotCompiledWhy(info);

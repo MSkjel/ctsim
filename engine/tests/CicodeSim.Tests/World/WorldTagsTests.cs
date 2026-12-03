@@ -341,6 +341,27 @@ namespace CicodeSim.Tests.World
             Assert.False(t.Peek("Nope").defined);
         }
 
+        [Fact]
+        public void NestedWritesUseTheCurrentListeners()
+        {
+            var tags = _w.Tags;
+            var seen = new List<string>();
+            Action? off = null;
+            off = tags.Subscribe(ch =>
+            {
+                seen.Add("first " + ch.Name);
+                off!();
+                tags.Subscribe(next => seen.Add("new " + next.Name));
+                tags.Set("Valve_B", 1);
+            });
+            tags.Subscribe(ch => seen.Add("second " + ch.Name));
+            tags.Set("Pump1_Run", 1);
+            Assert.Equal(
+                new[] { "first Pump1_Run", "second Valve_B", "new Valve_B", "second Pump1_Run" },
+                seen
+            );
+        }
+
         // ------------------------------------------------------------------ the real install
         [CicodeSim.Tests.Vm.CorpusFact]
         public void ExampleSaWorldReadsItsTags()

@@ -86,8 +86,15 @@ namespace CicodeSim.World
             return ft;
         }
 
-        public static double UnixFromFiletime(long ft) =>
-            FloatText.Quotient(ft - FiletimeUnixOffset, 10_000_000);
+        public static double UnixFromFiletime(long ft)
+        {
+            long ticks = ft - FiletimeUnixOffset;
+            // (a whole millisecond is 10,000 ticks, a multiple of 16: divided by 16 first,
+            // today's times are below 2^53, Quotient's quick path; the quotient is the same)
+            if (ticks % 16 == 0)
+                return FloatText.Quotient(ticks / 16, TimeSpan.TicksPerSecond / 16);
+            return FloatText.Quotient(ticks, TimeSpan.TicksPerSecond);
+        }
 
         /// <summary>Seconds as whole milliseconds: rounded half away from zero, clamped to
         /// +-<see cref="MaxMs"/>; NaN is 0 (a NaN delay fires at the next move, a NaN time is

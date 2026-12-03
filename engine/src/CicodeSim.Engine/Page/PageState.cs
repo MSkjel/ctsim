@@ -561,37 +561,40 @@ namespace CicodeSim.Page
         /// <summary>The state as JSON.</summary>
         public JsonValue ToJson(CicodeSim.World.Display.DisplayJson? j = null)
         {
-            var o = JsonValue.NewObject();
-            o.Set("an", JsonValue.Of(An));
-            o.Set("shown", JsonValue.Of(Shown));
-            o.Set("disabled", JsonValue.Of(Disabled));
-            o.Set("disable_style", JsonValue.Of(DisableStyle));
-            o.Set("move", Pair(Move));
-            o.Set("rotate", Num(Rotate));
-            o.Set("rotate_origin", Pair(RotateOrigin));
-            o.Set("scale", Pair(Scale));
-            o.Set("scale_origin", Pair(ScaleOrigin));
-            o.Set("fill_colour", Int(FillColour));
-            o.Set("fill_level", Num(FillLevel));
-            o.Set("fill_level_direction", JsonValue.Of(FillLevelDirection));
-            o.Set("fill_level_colour", Int(FillLevelColour));
-            o.Set("text", Str(j != null && Text != null ? j.Text(Text) : Text));
-            o.Set("symbol", Str(Symbol));
-            o.Set("symbol_state", SymbolState.HasValue ? JsonValue.Of(SymbolState.Value) : JsonValue.Null);
+            var o = JsonValue.NewObject(24);
+            o.AddField("an", JsonValue.Of(An));
+            o.AddField("shown", JsonValue.Of(Shown));
+            o.AddField("disabled", JsonValue.Of(Disabled));
+            o.AddField("disable_style", JsonValue.Of(DisableStyle));
+            o.AddField("move", Pair(Move));
+            o.AddField("rotate", Num(Rotate));
+            o.AddField("rotate_origin", Pair(RotateOrigin));
+            o.AddField("scale", Pair(Scale));
+            o.AddField("scale_origin", Pair(ScaleOrigin));
+            o.AddField("fill_colour", Int(FillColour));
+            o.AddField("fill_level", Num(FillLevel));
+            o.AddField("fill_level_direction", JsonValue.Of(FillLevelDirection));
+            o.AddField("fill_level_colour", Int(FillLevelColour));
+            o.AddField("text", Str(j != null && Text != null ? j.Text(Text) : Text));
+            o.AddField("symbol", Str(Symbol));
+            o.AddField(
+                "symbol_state",
+                SymbolState.HasValue ? JsonValue.Of(SymbolState.Value) : JsonValue.Null
+            );
             if (VertexOffsets == null)
-                o.Set("vertex_offsets", JsonValue.Null);
+                o.AddField("vertex_offsets", JsonValue.Null);
             else
             {
                 var a = JsonValue.NewArray();
                 foreach (var p in VertexOffsets)
                     a.Add(Pair(p));
-                o.Set("vertex_offsets", a);
+                o.AddField("vertex_offsets", a);
             }
-            o.Set("error", Str(Error));
-            o.Set("tooltip", Str(j != null && Tooltip != null ? j.Text(Tooltip) : Tooltip));
-            o.Set("indication", Str(Indication));
+            o.AddField("error", Str(Error));
+            o.AddField("tooltip", Str(j != null && Tooltip != null ? j.Text(Tooltip) : Tooltip));
+            o.AddField("indication", Str(Indication));
             if (Alarm == null)
-                o.Set("alarm", JsonValue.Null);
+                o.AddField("alarm", JsonValue.Null);
             else
             {
                 var al = JsonValue.NewObject();
@@ -599,11 +602,11 @@ namespace CicodeSim.Page
                 al.Set("state", JsonValue.Of(Alarm.State));
                 al.Set("colour", Int(Alarm.Colour));
                 al.Set("flash", JsonValue.Of(Alarm.Flash));
-                o.Set("alarm", al);
+                o.AddField("alarm", al);
             }
-            o.Set("trend", Trend == null ? JsonValue.Null : Trend.ToJson());
-            o.Set("alarm_list", AlarmList == null ? JsonValue.Null : AlarmList.ToJson(j));
-            o.Set("alarm_row", AlarmRow == null ? JsonValue.Null : AlarmRow.ToJson(j));
+            o.AddField("trend", Trend == null ? JsonValue.Null : Trend.ToJson());
+            o.AddField("alarm_list", AlarmList == null ? JsonValue.Null : AlarmList.ToJson(j));
+            o.AddField("alarm_row", AlarmRow == null ? JsonValue.Null : AlarmRow.ToJson(j));
             return o;
         }
     }
@@ -674,9 +677,9 @@ namespace CicodeSim.Page
             var arr = JsonValue.NewArray();
             foreach (var s in list)
             {
-                var e = JsonValue.NewObject();
-                e.Set("an", JsonValue.Of(s.An));
-                e.Set("state", s.ToJson(j));
+                var e = JsonValue.NewObject(2);
+                e.AddField("an", JsonValue.Of(s.An));
+                e.AddField("state", s.ToJson(j));
                 arr.Add(e);
             }
             o.Set("objects", arr);

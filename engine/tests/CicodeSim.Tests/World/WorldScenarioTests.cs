@@ -38,6 +38,36 @@ namespace CicodeSim.Tests.World
         }
 
         [Fact]
+        public void FiletimeQuotientMatchesTheExactRatio()
+        {
+            foreach (
+                long origin in new[]
+                {
+                    0L,
+                    SimClock.FiletimeUnixOffset,
+                    SimClock.FiletimeUnixOffset + (1L << 53),
+                    SimClock.FiletimeUnixOffset - (1L << 53),
+                    SimClock.FiletimeUnixOffset + 1790841600L * TimeSpan.TicksPerSecond,
+                    SimClock.MaxFiletime - 512,
+                }
+            )
+            {
+                for (int delta = 0; delta < 512; delta++)
+                {
+                    long ft = origin + delta;
+                    double expected = CicodeSim.Values.FloatText.Quotient(
+                        ft - SimClock.FiletimeUnixOffset,
+                        TimeSpan.TicksPerSecond
+                    );
+                    Assert.Equal(
+                        BitConverter.DoubleToInt64Bits(expected),
+                        BitConverter.DoubleToInt64Bits(SimClock.UnixFromFiletime(ft))
+                    );
+                }
+            }
+        }
+
+        [Fact]
         public void ClockTimersInOrder()
         {
             var c = new SimClock(0);

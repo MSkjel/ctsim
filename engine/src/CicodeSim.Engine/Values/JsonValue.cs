@@ -31,7 +31,7 @@ namespace CicodeSim.Values
         private readonly string? _s;
         private readonly List<JsonValue>? _arr;
         private readonly List<KeyValuePair<string, JsonValue>>? _obj;
-        private Dictionary<string, int>? _index;
+        private volatile Dictionary<string, int>? _index;
 
         public static readonly JsonValue Null = new JsonValue(JsonKind.Null);
         public static readonly JsonValue True = new JsonValue(true);
@@ -106,6 +106,21 @@ namespace CicodeSim.Values
         public static JsonValue NewArray() => new JsonValue(new List<JsonValue>());
 
         public static JsonValue NewObject() => new JsonValue(new List<KeyValuePair<string, JsonValue>>());
+
+        /// <summary>An object of <paramref name="capacity"/> fields, filled by
+        /// <see cref="AddField"/>.</summary>
+        internal static JsonValue NewObject(int capacity) =>
+            new JsonValue(new List<KeyValuePair<string, JsonValue>>(capacity));
+
+        /// <summary>A field the object does not have yet, at its end (a state's fixed fields,
+        /// in the order they are sent); the names' index is made when a lookup or a Set first
+        /// needs it.</summary>
+        internal void AddField(string key, JsonValue value)
+        {
+            if (_index != null)
+                _index.Add(key, _obj!.Count);
+            _obj!.Add(new KeyValuePair<string, JsonValue>(key, value));
+        }
 
         /// <summary>A JSON value of a .NET value (null, bool, integers, double, string,
         /// JsonValue, Value: its payload, lists and string-keyed dictionaries).</summary>
@@ -201,9 +216,10 @@ namespace CicodeSim.Values
         {
             if (_index != null)
                 return;
-            _index = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int i = 0; i < _obj!.Count; i++)
-                _index[_obj[i].Key] = i;
+            var index = new Dictionary<string, int>(_obj!.Count, StringComparer.Ordinal);
+            for (int i = 0; i < _obj.Count; i++)
+                index[_obj[i].Key] = i;
+            _index = index;
         }
 
         public bool Has(string key)

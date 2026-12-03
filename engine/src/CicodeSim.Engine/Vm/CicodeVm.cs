@@ -337,7 +337,12 @@ namespace CicodeSim.Vm
         /// text) from its first byte; an expression leaves its value in task.Result.</summary>
         public CicodeTask TaskForBlock(byte[] code, Program program, bool foreground = true, string name = "")
         {
-            var t = new CicodeTask(this, name, foreground);
+            // (a foreground block, often one tag load, runs for each object at each scan: its
+            // stack starts at the code's length, and grows when a call or a loop needs more)
+            int slots = foreground
+                ? Math.Max(4, Math.Min(code.Length, CicodeTask.InitialStack))
+                : CicodeTask.InitialStack;
+            var t = new CicodeTask(this, name, foreground, slots);
             try
             {
                 t.Code = CodeForBlock(code, program, name);

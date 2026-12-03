@@ -164,6 +164,9 @@ namespace CicodeSim.Vm
         public const int InitialStack = 48;
 
         public CicodeTask(CicodeVm vm, string name = "", bool foreground = false)
+            : this(vm, name, foreground, InitialStack) { }
+
+        internal CicodeTask(CicodeVm vm, string name, bool foreground, int initialStack)
         {
             Vm = vm;
             Name = name;
@@ -171,7 +174,7 @@ namespace CicodeSim.Vm
             var cfg = vm.Config;
             // the stack starts small and grows (EnsureCapacity; the overflow limit stays
             // cfg.Stack): a page scan makes a task per expression
-            Stack = new Value[Math.Min(cfg.Stack + 16, InitialStack)];
+            Stack = new Value[Math.Min(cfg.Stack + 16, initialStack)];
             WriteLocal = cfg.WriteLocal;
             ScaleCheck = cfg.ScaleCheck;
             EchoError = cfg.EchoError;

@@ -238,6 +238,7 @@ namespace CicodeSim.World
             StringComparer.Ordinal
         );
         private readonly List<Action<TagChange>> _listeners = new List<Action<TagChange>>();
+        private Action<TagChange>[]? _listenerSnapshot;
         private readonly List<string> _usedOrder = new List<string>();
         private readonly Dictionary<string, string> _used = new Dictionary<string, string>(
             StringComparer.Ordinal
@@ -1503,7 +1504,7 @@ namespace CicodeSim.World
             else
                 v = eng ? EngJson(st.Defn, e.Scalar) : RawJson(e, e.Scalar);
             var ch = new TagChange(serial, st.Defn.Name, st.Defn.Kind, by, element, v, e.Q, index);
-            foreach (var fn in _listeners.ToArray())
+            foreach (var fn in _listenerSnapshot ??= _listeners.ToArray())
                 fn(ch);
         }
 
@@ -1857,7 +1858,12 @@ namespace CicodeSim.World
         public Action Subscribe(Action<TagChange> fn)
         {
             _listeners.Add(fn);
-            return () => _listeners.Remove(fn);
+            _listenerSnapshot = null;
+            return () =>
+            {
+                if (_listeners.Remove(fn))
+                    _listenerSnapshot = null;
+            };
         }
 
         /// <summary>Writes still on their way (written without WriteLocal, the write delay not over).</summary>

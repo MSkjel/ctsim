@@ -93,22 +93,35 @@ namespace CicodeSim.Builtins
                 t = 0;
             }
             string? tag = tt.PenTag(trend);
+            return SampleValue(w, tt, tag, tag == null ? tt.Find(trend) : null, t);
+        }
+
+        private static double? SampleValue(
+            World.World w,
+            TrendTags tt,
+            string? tag,
+            TrendTag? trend,
+            double t
+        )
+        {
             double v;
             ulong q;
             if (tag != null)
             {
                 var hist = TagHistory.Attach(w);
-                if (!hist.TryValueAt(tag, t, out v, out q) && !(seed && hist.TryEarliest(tag, out v, out q)))
+                if (
+                    !hist.TryValueAt(tag, t, out v, out q)
+                    && !(tt.SeedHistory && hist.TryEarliest(tag, out v, out q))
+                )
                     return null;
             }
             else
             {
-                var r = tt.Find(trend);
-                if (r == null)
+                if (trend == null)
                     return null;
                 if (
-                    !tt.TrySampleAt(r.Name, t, out v, out q)
-                    && !(seed && tt.TryFirstSample(r.Name, out v, out q))
+                    !tt.TrySampleAt(trend.Name, t, out v, out q)
+                    && !(tt.SeedHistory && tt.TryFirstSample(trend.Name, out v, out q))
                 )
                     return null;
             }
@@ -128,15 +141,27 @@ namespace CicodeSim.Builtins
             long end = EndOf(w, t, p),
                 per = PeriodTicks(w, t);
             var tt = TrendTags.Of(w);
-            if (!p.SpcManual && tt.Find(p.Tag) == null && tt.SpcTrend(p.Tag) is TrendTag spc)
+            var trend = tt.Find(p.Tag);
+            if (trend == null && tt.SpcTrend(p.Tag) is TrendTag spc)
             {
+                if (p.SpcManual)
+                {
+                    for (int i = 0; i < n; i++)
+                        o[i] = p.SpcLimit;
+                    return o;
+                }
                 // an SPC series: each sample a subgroup, the limits over the subgroups shown
                 var s = SpcSeries.Samples(w, spc, Spc.SeriesCode(p.Tag), end, n);
                 Array.Copy(s, 0, o, n - s.Length, s.Length);
                 return o;
             }
+            string? tag = tt.PenTag(p.Tag);
             for (int i = 0; i < n; i++)
-                o[n - 1 - i] = ValueAt(w, p, end - per * i);
+            {
+                double at = w.Clock.TOfFiletime((ulong)(end - per * i));
+                if (at >= 0 || tt.SeedHistory)
+                    o[n - 1 - i] = SampleValue(w, tt, tag, trend, Math.Max(0, at));
+            }
             return o;
         }
 
