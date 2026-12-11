@@ -257,6 +257,7 @@ namespace CicodeSim.Host
                 Roots = new List<string>(Simulation.RootCandidates),
                 User = Simulation.UserDir,
                 Install = Simulation.InstallDir,
+                Installation = Simulation.Install.ToJson(),
                 Version = EngineInfo.Version,
                 Started = Simulation.StartedUtc.ToString(
                     "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",

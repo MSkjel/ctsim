@@ -85,32 +85,34 @@ namespace CicodeSim.Project
             string? raw = ReadText(iniPath, TextCodec.Decode1252);
             if (raw == null)
                 return null;
-            string text = TextCodec.UniversalNewlines(raw);
-            string low = CitectText.Lower(text);
-            int start = low.IndexOf("[ctedit]", StringComparison.Ordinal);
-            if (start < 0)
-                return null;
-            int end = low.IndexOf("\n[", start + 1, StringComparison.Ordinal);
-            string section = text.Substring(start, (end > 0 ? end : text.Length) - start);
-            Match m = UserRx.Match(section);
-            if (!m.Success)
-                return null;
-            string path = CitectText.Trim(m.Groups[1].Value).Trim('"');
-            return path.Length > 0 ? path : null;
+            // section headers only on their own line: a comment may name [CtEdit]
+            string? sec = null;
+            foreach (string ln in SplitLines(raw))
+            {
+                string s = CitectText.Trim(ln);
+                if (s.StartsWith("[", StringComparison.Ordinal) && s.EndsWith("]", StringComparison.Ordinal))
+                {
+                    sec = CitectText.Lower(CitectText.Trim(s.Substring(1, s.Length - 2)));
+                    continue;
+                }
+                if (sec != "ctedit")
+                    continue;
+                Match m = UserRx.Match(ln);
+                if (m.Success)
+                {
+                    string path = CitectText.Trim(m.Groups[1].Value).Trim('"');
+                    return path.Length > 0 ? path : null;
+                }
+            }
+            return null;
         }
 
-        /// <summary>The active install's User folder, null when it cannot be found.</summary>
-        public static string? LiveUserDir()
+        /// <summary>The active install's User folder, or null.</summary>
+        public static string? LiveUserDir() => Install.Current.UserDir;
+
+        /// <summary>The newest install's User folder when the registry names none, or null.</summary>
+        internal static string? NewestInstallUser(PathMap maps)
         {
-            string? reg = ActiveIniOverride(out bool overridden) ?? (overridden ? null : RegistryActiveIni());
-            if (reg != null)
-            {
-                string? user = CteditUser(reg);
-                if (user != null && WinPath.IsDir(user))
-                    return user;
-            }
-            if (overridden)
-                return null;
             var cands = new List<(long mtime, string user)>();
             try
             {
@@ -119,7 +121,8 @@ namespace CicodeSim.Project
                     string ini = Path.Combine(d, "Config", "citect.ini");
                     if (!File.Exists(ini))
                         continue;
-                    string? user = CteditUser(ini);
+                    string? raw = CteditUser(ini);
+                    string? user = raw != null ? maps.Local(raw) : null;
                     if (user != null && WinPath.IsDir(user))
                     {
                         long mt = 0;
@@ -127,7 +130,10 @@ namespace CicodeSim.Project
                         {
                             mt = File.GetLastWriteTimeUtc(ini).Ticks;
                         }
-                        catch (Exception) { }
+                        catch (Exception e)
+                        {
+                            EngineNotes.Swallowed("CitectIni.InstallTime", e);
+                        }
                         cands.Add((mt, user));
                     }
                 }
@@ -148,30 +154,8 @@ namespace CicodeSim.Project
             return cands[0].user;
         }
 
-        private static string? ActiveIniOverride(out bool overridden)
-        {
-            string? env = Environment.GetEnvironmentVariable(IniOverrideVariable);
-            overridden = env != null;
-            if (env == null)
-                return null;
-            return env.Length > 0 && WinPath.IsFile(env) ? env : null;
-        }
-
-        /// <summary>The ACTIVE install's citect.ini (the registry's, else Config next to the
-        /// live User folder), null when there is none.</summary>
-        public static string? ActiveIniPath()
-        {
-            string? ini = ActiveIniOverride(out bool overridden);
-            if (overridden)
-                return ini;
-            ini = RegistryActiveIni();
-            if (ini == null)
-            {
-                string? user = LiveUserDir();
-                ini = user != null ? WinPath.Join(WinPath.DirName(user), "Config", "citect.ini") : null;
-            }
-            return ini != null && WinPath.IsFile(ini) ? ini : null;
-        }
+        /// <summary>The active install's citect.ini, or null.</summary>
+        public static string? ActiveIniPath() => Install.Current.IniPath;
 
         /// <summary>A value of the ACTIVE citect.ini: section and key without case, like
         /// GetPrivateProfileString; <paramref name="def"/> when absent.</summary>

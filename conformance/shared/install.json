@@ -1,0 +1,136 @@
+{
+  "format": "ctsim-vectors/install/0",
+  "what": [
+    "The install model ctgedit (infra/install.py) and the engine (Project/Install.cs) share.",
+    "An install is the machine's own (the registry's citect.ini) or a folder that holds Config",
+    "and User (a copy, or another computer's install through a share). Path mappings turn the",
+    "paths an install's files name (citect.ini USER=, MASTER.DBF PATH) into paths this computer",
+    "reaches: the rule whose 'from' is the longest folder prefix of the path (no case, whole",
+    "folder names) wins, explicit rules before the automatic one; a path no rule takes is kept.",
+    "A folder install adds one automatic rule when its ini's USER= is not inside it: the folder",
+    "above USER= becomes the install folder, when the install folder has a folder of USER='s",
+    "name. The User folder is USER= mapped when it exists, else <folder>\\User when it exists.",
+    "A MASTER.DBF row's folder: a blank PATH is User\\NAME, a relative PATH is inside User,",
+    "then mapped; the first row of a name wins. A project's includes are searched in the User",
+    "folder that holds it and, for a project outside every User folder, in the install's User",
+    "folder when its MASTER.DBF registers the project; include.dbf order, depth first, then the",
+    "implicit Include and System.",
+    "Test layout: a path without a drive or a leading \\\\ is inside the test's own temporary",
+    "folder, and {root} in a file's text is that folder. 'master' rows are [NAME, PATH];",
+    "'local' pairs are [path as written, mapped]; 'registered' is NAME -> [PATH as written,",
+    "folder]; 'includes' is project folder -> include folders."
+  ],
+  "cases": [
+    {
+      "name": "a copy whose ini names its own User folder: no automatic rule",
+      "tree": {
+        "files": { "fx/Config/citect.ini": "[CtEdit]\r\nUSER={root}\\fx\\User\r\n" },
+        "dirs": ["fx/User/Main", "fx/User/Lib", "fx/User/Include", "fx/User/System"],
+        "master": {
+          "fx/User": [["Main", "{root}\\fx\\User\\Main"], ["Lib", ""], ["Include", "Include"], ["System", "{root}\\fx\\User\\System"]]
+        },
+        "include": { "fx/User/Main": ["Lib"] }
+      },
+      "install": { "folder": "fx", "maps": [] },
+      "expect": {
+        "ini": "fx/Config/citect.ini",
+        "user": "fx/User",
+        "maps": [],
+        "registered": {
+          "main": ["{root}\\fx\\User\\Main", "fx/User/Main"],
+          "lib": ["", "fx/User/Lib"],
+          "include": ["Include", "fx/User/Include"],
+          "system": ["{root}\\fx\\User\\System", "fx/User/System"]
+        },
+        "includes": { "fx/User/Main": ["fx/User/Lib", "fx/User/Include", "fx/User/System"] }
+      }
+    },
+    {
+      "name": "another computer's install through a share, its projects in two places",
+      "tree": {
+        "files": {
+          "share/Config/citect.ini": "; a comment that names [CtEdit] USER=Q:\\Not\\This\r\n[CtEdit]\r\nUSER=X:\\ProgramData\\AVEVA Plant SCADA 2023 R2\\User\r\nRun=X:\\ProgramData\\AVEVA Plant SCADA 2023 R2\\User\\Plant\r\n"
+        },
+        "dirs": ["share/User/Plant", "share/User/Lib", "share/User/Include", "share/User/System", "projects/Away", "projects/Shared"],
+        "master": {
+          "share/User": [
+            ["Plant", "X:\\ProgramData\\AVEVA Plant SCADA 2023 R2\\User\\Plant"],
+            ["Lib", "x:\\programdata\\aveva plant scada 2023 r2\\user\\lib\\"],
+            ["Include", "X:\\ProgramData\\AVEVA Plant SCADA 2023 R2\\User\\Include"],
+            ["System", "X:\\ProgramData\\AVEVA Plant SCADA 2023 R2\\User\\System"],
+            ["Away", "D:\\Projects\\Away"],
+            ["Shared", "D:\\Projects\\Shared"],
+            ["Gone", "D:\\Elsewhere\\Gone"],
+            ["plant", "D:\\Projects\\Second Row Of Plant"]
+          ]
+        },
+        "include": { "share/User/Plant": ["Lib", "Shared"], "projects/Away": ["Lib"] }
+      },
+      "install": { "folder": "share", "maps": [["D:\\Projects", "projects"]] },
+      "expect": {
+        "ini": "share/Config/citect.ini",
+        "user": "share/User",
+        "maps": [["D:\\Projects", "projects"], ["X:\\ProgramData\\AVEVA Plant SCADA 2023 R2", "share"]],
+        "registered": {
+          "plant": ["X:\\ProgramData\\AVEVA Plant SCADA 2023 R2\\User\\Plant", "share/User/Plant"],
+          "lib": ["x:\\programdata\\aveva plant scada 2023 r2\\user\\lib\\", "share/user/lib"],
+          "include": ["X:\\ProgramData\\AVEVA Plant SCADA 2023 R2\\User\\Include", "share/User/Include"],
+          "system": ["X:\\ProgramData\\AVEVA Plant SCADA 2023 R2\\User\\System", "share/User/System"],
+          "away": ["D:\\Projects\\Away", "projects/Away"],
+          "shared": ["D:\\Projects\\Shared", "projects/Shared"],
+          "gone": ["D:\\Elsewhere\\Gone", "D:\\Elsewhere\\Gone"]
+        },
+        "includes": {
+          "share/User/Plant": ["share/User/Lib", "projects/Shared", "share/User/Include", "share/User/System"],
+          "projects/Away": ["share/User/Lib", "share/User/Include", "share/User/System"]
+        }
+      }
+    },
+    {
+      "name": "USER= outside the shared folder: found only through an explicit rule",
+      "tree": {
+        "files": { "share/Config/citect.ini": "[CtEdit]\r\nUSER=E:\\Scada\\User\r\n" },
+        "dirs": ["share/Config", "scada/User/Plant"],
+        "master": { "scada/User": [["Plant", "E:\\Scada\\User\\Plant"]] }
+      },
+      "install": { "folder": "share", "maps": [["E:\\Scada", "scada"]] },
+      "expect": {
+        "ini": "share/Config/citect.ini",
+        "user": "scada/User",
+        "maps": [["E:\\Scada", "scada"]],
+        "registered": { "plant": ["E:\\Scada\\User\\Plant", "scada/User/Plant"] },
+        "includes": { "scada/User/Plant": [] }
+      }
+    },
+    {
+      "name": "USER= outside the shared folder and no rule: no User folder",
+      "tree": {
+        "files": { "share/Config/citect.ini": "[CtEdit]\r\nUSER=E:\\Scada\\User\r\n" },
+        "dirs": ["share/Config"]
+      },
+      "install": { "folder": "share", "maps": [] },
+      "expect": { "ini": "share/Config/citect.ini", "user": null, "maps": [] }
+    },
+    {
+      "name": "a folder without an ini: its User folder",
+      "tree": { "dirs": ["bare/User"] },
+      "install": { "folder": "bare", "maps": [] },
+      "expect": { "ini": null, "user": "bare/User", "maps": [] }
+    }
+  ],
+  "local": {
+    "maps": [["X:\\Srv", "\\\\server\\scada"], ["X:\\Srv\\Deep", "\\\\other\\deep\\"], ["d:/projects/", "P:\\"]],
+    "pairs": [
+      ["X:\\Srv\\User\\A", "\\\\server\\scada\\User\\A"],
+      ["x:\\srv\\user\\a\\", "\\\\server\\scada\\user\\a"],
+      ["X:\\Srv", "\\\\server\\scada"],
+      ["X:\\Srv\\Deep\\B", "\\\\other\\deep\\B"],
+      ["X:\\Srv2\\User", "X:\\Srv2\\User"],
+      ["X:\\Sr", "X:\\Sr"],
+      ["D:\\Projects\\Away", "P:\\Away"],
+      ["D:\\Projects", "P:\\"],
+      ["X:/Srv/./User/../Pages", "\\\\server\\scada\\Pages"],
+      ["E:\\Other", "E:\\Other"]
+    ]
+  }
+}

@@ -12,9 +12,9 @@ ctsim serve --project <dir> [--id id] [--root name] [--rdb file] [--compile chan
             [--trace file] [--startup function|auto] [--tz zone] [--discovery dir] [--log]
             [--simulate-undefined] [--seed-trend-history]
             [--dll off|ask|on] [--sql off|ask|on] [--dll-allow path]... [--sql-allow database]...
-            [--dll-timeout seconds]
+            [--dll-timeout seconds] [--install folder] [--map from>to]...
 ctsim dap   --project <dir> (the same options)
-ctsim servers [--discovery dir] [--project dir [--root name]]
+ctsim servers [--discovery dir] [--project dir [--root name]] [--install folder] [--map from>to]...
 ctsim dllhost
 ```
 
@@ -24,7 +24,8 @@ ctsim dllhost
 - **dap** speaks DAP on stdin / stdout (VS Code's DebugAdapterExecutable). Only DAP frames go to
   stdout; console output goes to stderr. It also listens on its pipe and writes a discovery file,
   so viewers can join the same simulation. It ends when the session ends.
-- **servers** lists the live servers in the discovery folder, one JSON line each.
+- **servers** lists the live servers in the discovery folder, one JSON line each; `--install` /
+  `--map` keep the servers started with that install request (see [The install](#the-install)).
 - **dllhost** is a simulation's library helper. The server starts it at the first DLL a simulation
   loads and talks to it over stdin / stdout, one JSON request and answer per line. Libraries
   (DLLOpen, DllClassCreate) live there, so a crash or hang ends the helper, not the simulation:
@@ -42,6 +43,8 @@ Options:
 - `--log`: every simulation log line on stderr.
 - `--simulate-undefined`, `--seed-trend-history`, `--dll`, `--sql`, `--dll-allow`, `--sql-allow`,
   `--dll-timeout`: start with those `ctsim/options` set.
+- `--install`, `--map`: the install the projects are read from (see [The install](#the-install)).
+  An `--install` folder that doesn't exist exits with 1, a `--map` that isn't `from>to` with 2.
 - Exit codes: 0 normal end, 1 project couldn't load or pipe couldn't open, 2 bad arguments.
 
 When `dap` can't start the simulation (exit code 1), it keeps its stdio session up so the client
@@ -70,6 +73,35 @@ A server of the same project with another root is a different simulation. A clie
 (project, root) takes a discovery entry where both match, and `ctsim/hello` / `ctsim/load` with a
 `root` fail on a server of another root.
 
+### The install
+
+The install is where the server reads projects from: its citect.ini, its User folder and
+MASTER.DBF. It is, in order, `--install` / `--map`, else `CICODESIM_INSTALL` /
+`CICODESIM_PATH_MAP` / `CICODESIM_INI` of the environment, else the machine's own (the
+registry's citect.ini). The model is `Project/Install.cs`; `conformance/shared/install.json`
+holds its cases, run by the engine's tests and ctgedit's against `infra/install.py`.
+
+- `--install <folder>`: a folder that holds `Config` and `User`: a copy, or another computer's
+  install through a share. Its citect.ini and MASTER.DBF name that computer's paths.
+- `--map <from>to>` (repeatable; `CICODESIM_PATH_MAP`: rules separated by `|`): a path an
+  install file names, and the path this computer reaches it as. The rule whose `from` is the
+  longest whole-folder prefix of a path wins, no case. With `--install`, when the ini's `USER=`
+  is not inside the folder and no rule takes it, the folder above `USER=` maps to the install
+  folder (when that holds a folder of `USER=`'s name).
+- A MASTER.DBF row's folder is its PATH through the rules (a blank PATH is `User\NAME`, a
+  relative one is inside User). The compiled program keeps PATH as written (the server's
+  runtime runs there).
+- The other installs are the ones beside the install folder (a folder holding `User\MASTER.DBF`),
+  found from that folder: a share's are the server's, never this computer's.
+- Nothing is written to an install: Cicode's file and ini writes go to the sandbox.
+
+`installation` (the ready line, hello, load, discovery entry): `{mode: "machine" | "folder" | "none", folder,
+ini, user, maps: [[from, to, automatic]], key, request: {folder, ini, maps: [[from, to]]}}`.
+`request` is what the server was started with (`folder` and `ini` null when not given). A
+client joins a server only when that request is its own: the same folder and ini (as paths
+compare, no case) and the same rules. An entry without `installation` (revision 30 and before)
+read the machine's install with no rules.
+
 ## Discovery
 
 `%LOCALAPPDATA%\cicode-sim\servers\<id>.json` (`--discovery` or `CICODESIM_SERVERS` overrides
@@ -81,8 +113,8 @@ it), written atomically and removed when the server ends. `<id>` = `<pid>-<8 hex
  "pid": 14892, "processStart": 134353658621290372, "processStartIso": "...",
  "mode": "serve", "project": "C:\\...\\User\\ExampleSA",
  "projectName": "ExampleSA", "root": "ExampleSA", "rootReason": "self", "roots": ["ExampleSA"],
- "user": "C:\\...\\User", "install": "C:\\...", "version": "0.0.1.0",
- "protocolRevision": 30, "commit": "...", "buildTime": "...", "started": "..."}
+ "user": "C:\\...\\User", "install": "C:\\...", "installation": {INSTALLATION},
+ "version": "0.0.1.0", "protocolRevision": 31, "commit": "...", "buildTime": "...", "started": "..."}
 ```
 
 - `processStart`: the process start time as a UTC FILETIME.
@@ -139,9 +171,9 @@ Body:
 {"project": "C:\\...\\ExampleSA", "projectName": "ExampleSA", "root": "ExampleSA",
  "rootReason": "self", "roots": ["ExampleSA"], "rootDir": "C:\\...\\ExampleSA",
  "unit": [{"name": "ExampleSA", "dir": "..."}],
- "user": "C:\\...\\User", "install": "C:\\...", "functions": 1869,
- "compile": "changed", "notes": ["..."], "loadMs": 207,
- "server": "ctsim", "version": "0.0.1.0", "protocolRevision": 30, "commit": "...",
+ "user": "C:\\...\\User", "install": "C:\\...", "installation": {INSTALLATION},
+ "functions": 1869, "compile": "changed", "notes": ["..."], "loadMs": 207,
+ "server": "ctsim", "version": "0.0.1.0", "protocolRevision": 31, "commit": "...",
  "buildTime": "...", "protocol": "ctsim/0", "id": "14892-ac9427cc",
  "pid": 14892, "mode": "serve", "pipe": "...", "transport": "pipe", "address": "...",
  "clock": {CLOCK}, "debugger": false, "clients": 2, "user": {USER},

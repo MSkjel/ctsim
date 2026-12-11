@@ -13,6 +13,9 @@ namespace CicodeSim.Compiler.Semantics
     {
         public readonly string Name;
         public readonly string? Folder;
+
+        /// <summary>MASTER.DBF PATH as written (null when no row); <see cref="Folder"/> is the local one.</summary>
+        public string? Written { get; internal set; }
         internal readonly List<KeyValuePair<string, string>>? Texts;
         private readonly List<KeyValuePair<string, string>>? _labels;
         private readonly List<string>? _includes;
@@ -269,18 +272,11 @@ namespace CicodeSim.Compiler.Semantics
             UserDir = userDir;
             if (!string.IsNullOrEmpty(userDir))
             {
-                string? master = Unit0.Find(userDir!, "master.dbf");
-                foreach (var r in Unit0.Rows(master, new[] { "NAME", "PATH" }))
-                {
-                    string name = CitectText.Trim(r[0]);
-                    if (name.Length == 0 || Projects.ContainsKey(CitectText.Lower(name)))
-                        continue;
-                    string path = CitectText.Trim(r[1]).TrimEnd('\\', '/');
-                    if (path.Length == 0)
-                        path = name;
-                    string folder = WinPath.Clean(WinPath.Join(userDir!, path));
-                    Set(CitectText.Lower(name), new SourceProject(name, folder));
-                }
+                foreach (var r in Install.Current.Registered(userDir!))
+                    Set(
+                        CitectText.Lower(r.Name),
+                        new SourceProject(r.Name, r.Folder) { Written = r.Written }
+                    );
             }
         }
 

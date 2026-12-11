@@ -9,27 +9,9 @@ namespace CicodeSim.Project
         /// <summary>Projects every Citect project includes implicitly (no include.dbf row).</summary>
         public static readonly string[] ImplicitIncludeProjects = { "Include", "System" };
 
-        /// <summary>The User\MASTER.DBF registry: lower-case NAME to normalised PATH ({} when
-        /// absent or unreadable).</summary>
-        public static Dictionary<string, string> MasterProjects(string userDir)
-        {
-            var o = new Dictionary<string, string>(StringComparer.Ordinal);
-            string path = WinPath.Join(userDir, "MASTER.DBF");
-            if (!WinPath.IsFile(path))
-            {
-                path = WinPath.Join(userDir, "master.dbf");
-                if (!WinPath.IsFile(path))
-                    return o;
-            }
-            foreach (DbfRow row in Dbf.CitectRows(path))
-            {
-                string name = row.Get("NAME"),
-                    p = row.Get("PATH");
-                if (name.Length > 0 && p.Length > 0)
-                    o[CitectText.Lower(name)] = WinPath.Clean(p);
-            }
-            return o;
-        }
+        /// <summary>Lower-case NAME to project folder, through the path mappings.</summary>
+        public static Dictionary<string, string> MasterProjects(string userDir) =>
+            Install.Current.MasterProjects(userDir);
 
         /// <summary>The ordered NAME rows of a project's include.dbf (empty when none).</summary>
         public static List<string> IncludedProjectNames(string projectDir)
@@ -86,9 +68,11 @@ namespace CicodeSim.Project
         public static List<string> ResolveProjectDirs(
             string name,
             IList<string> userDirs,
-            Dictionary<string, Dictionary<string, string>>? masters = null
+            Dictionary<string, Dictionary<string, string>>? masters = null,
+            Install? install = null
         )
         {
+            install ??= Install.Current;
             string low = CitectText.Lower(name);
             masters ??= new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
             var o = new List<string>();
@@ -97,7 +81,7 @@ namespace CicodeSim.Project
             {
                 if (!masters.TryGetValue(ud, out var reg))
                 {
-                    reg = MasterProjects(ud);
+                    reg = install.MasterProjects(ud);
                     masters[ud] = reg;
                 }
                 var cands = new List<string>(2);
@@ -130,19 +114,18 @@ namespace CicodeSim.Project
         }
 
         /// <summary>The included project folders of ``projectDir``, depth first.</summary>
-        public static List<string> IncludeSearchDirs(string projectDir)
+        public static List<string> IncludeSearchDirs(string projectDir, Install? install = null)
         {
+            install ??= Install.Current;
             projectDir = WinPath.Full(projectDir);
-            string userDir = WinPath.DirName(projectDir);
-            var userDirs = new List<string> { userDir };
-            userDirs.AddRange(SiblingInstallUserDirs(userDir));
+            var userDirs = install.UserDirsFor(projectDir);
             var masters = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
             var o = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal) { WinPath.CaseKey(projectDir) };
 
             void Add(string name)
             {
-                foreach (string p in ResolveProjectDirs(name, userDirs, masters))
+                foreach (string p in ResolveProjectDirs(name, userDirs, masters, install))
                 {
                     string key = WinPath.Key(p);
                     if (!seen.Add(key))

@@ -66,13 +66,18 @@ namespace CicodeSim.Compiler.Codegen
             // (System and Include alone) would compile from source
             if (!WinPath.IsDir(project))
             {
-                var reg = new Registry(userDir ?? Units.DefaultUser).Get(project);
+                string? user = userDir ?? Install.Current.UserDir;
+                var reg = user != null ? new Registry(user).Get(project) : null;
                 if (reg == null)
                     throw new DirectoryNotFoundException(
                         "no project "
                             + project
-                            + ": no such folder, and no project of that name in "
-                            + Path.Combine(userDir ?? Units.DefaultUser, "MASTER.DBF")
+                            + (
+                                user != null
+                                    ? ": no such folder, and no project of that name in "
+                                        + Path.Combine(user, "MASTER.DBF")
+                                    : ": no such folder, and no Plant SCADA install to look it up in"
+                            )
                     );
                 if (reg.Folder == null || !WinPath.IsDir(reg.Folder))
                     throw new DirectoryNotFoundException(
@@ -236,7 +241,8 @@ namespace CicodeSim.Compiler.Codegen
         {
             if (WinPath.IsDir(project))
                 return Path.Combine(project, "_LIBRARY.RDB");
-            var p = new Registry(userDir ?? Units.DefaultUser).Get(project);
+            string? user = userDir ?? Install.Current.UserDir;
+            var p = user != null ? new Registry(user).Get(project) : null;
             return p?.Folder != null ? Path.Combine(p.Folder, "_LIBRARY.RDB") : null;
         }
 

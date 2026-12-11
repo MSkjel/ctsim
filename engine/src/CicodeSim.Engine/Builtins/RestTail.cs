@@ -702,7 +702,7 @@ namespace CicodeSim.Builtins
             "ProjectSet",
             Doc = "1188611",
             Effects = "writes [CTEDIT]RUN of the in-memory citect.ini (never the real file)",
-            Notes = "A name without ':' or '\\' is looked up in the User folder's MASTER.DBF (NAME without case) and its PATH used without a trailing '\\' ('' when it is not there); a path is used as given. 0."
+            Notes = "A name without ':' or '\\' is looked up in the User folder's MASTER.DBF (NAME without case) and its PATH used as written there without a trailing '\\' ('' when it is not there or blank); a path is used as given. 0."
         )]
         private static Value ProjectSet(SimHost h, CicodeTask t, ArgList a)
         {
@@ -711,20 +711,21 @@ namespace CicodeSim.Builtins
             if (name.IndexOf(':') < 0 && name.IndexOf('\\') < 0)
             {
                 v = "";
-                string? user = CitectIni.LiveUserDir();
-                if (h.World != null)
-                {
-                    WinPath.Split(h.World.Unit.RootDir.TrimEnd('\\', '/'), out string head, out _);
-                    user = head;
-                }
-                if (
-                    !string.IsNullOrEmpty(user)
-                    && Projects.MasterProjects(user!).TryGetValue(CitectText.Lower(name), out string? p)
-                )
-                    v =
-                        p.Length > 1 && p.EndsWith("\\", StringComparison.Ordinal)
-                            ? p.Substring(0, p.Length - 1)
-                            : p;
+                var install = Install.Current;
+                // the User folder the running project compiles against
+                string? user = h.World != null ? install.UnitUserDir(h.World.Unit.RootDir) : install.UserDir;
+                if (!string.IsNullOrEmpty(user))
+                    foreach (var p in install.Registered(user!))
+                        if (CitectText.Lower(p.Name) == CitectText.Lower(name))
+                        {
+                            // the runtime writes PATH as written
+                            string w = p.Written;
+                            v =
+                                w.Length > 1 && w.EndsWith("\\", StringComparison.Ordinal)
+                                    ? w.Substring(0, w.Length - 1)
+                                    : w;
+                            break;
+                        }
             }
             ProcessData.Of(h).Ini.Put(IniFiles.CitectIniKey, "CTEDIT", "RUN", v);
             return W.I(0);

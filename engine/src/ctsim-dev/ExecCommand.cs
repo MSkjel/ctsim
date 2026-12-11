@@ -114,7 +114,10 @@ namespace CicodeSim.Host
             }
             string dir = WinPath.IsDir(project)
                 ? project
-                : (new Registry(Units.DefaultUser).Get(project)?.Folder ?? project);
+                : (
+                    new Registry(CicodeSim.Project.Install.Current.RequireUserDir()).Get(project)?.Folder
+                    ?? project
+                );
             var world = new World.World(
                 dir.TrimEnd('\\', '/'),
                 root ?? WinPath.BaseName(dir.TrimEnd('\\', '/')),
@@ -260,7 +263,10 @@ namespace CicodeSim.Host
             );
             string dir = WinPath.IsDir(project)
                 ? project
-                : (new Registry(Units.DefaultUser).Get(project)?.Folder ?? project);
+                : (
+                    new Registry(CicodeSim.Project.Install.Current.RequireUserDir()).Get(project)?.Folder
+                    ?? project
+                );
             string rdb = Path.Combine(dir, "_LIBRARY.RDB");
             var baseProg = File.Exists(rdb) ? Rdb.LoadLibrary(rdb) : img.ToProgram();
             string f = file ?? LargestRootFile(lib2);

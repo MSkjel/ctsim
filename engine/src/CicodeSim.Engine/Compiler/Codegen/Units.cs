@@ -26,24 +26,17 @@ namespace CicodeSim.Compiler.Codegen
             {
                 dir = WinPath.Clean(WinPath.Full(folder)).TrimEnd('\\', '/');
                 name = WinPath.BaseName(dir);
-                if (userDir == null)
-                {
-                    string? parent = WinPath.DirName(dir);
-                    userDir =
-                        parent != null && Unit0.Find(parent, "master.dbf") != null ? parent : DefaultUser;
-                }
+                userDir ??= Install.Current.UnitUserDir(dir);
             }
             else
                 name = folder;
-            var reg = new Registry(userDir ?? DefaultUser);
+            var reg = new Registry(userDir ?? Install.Current.UserDir);
             var p = reg.Get(name);
             if (dir != null && (p == null || p.Folder == null || WinPath.Key(p.Folder) != WinPath.Key(dir)))
                 reg.Add(new SourceProject(name, dir));
             var (order, diags) = reg.CompileOrder(name);
             return new CompileUnit(order, func0, diags, useTags);
         }
-
-        public const string DefaultUser = @"C:\ProgramData\AVEVA Plant SCADA 2023 R2\User";
 
         /// <summary>A unit of source texts only (file name, text), no labels, includes or tags.</summary>
         public static CompileUnit ForTexts(

@@ -58,7 +58,8 @@ namespace CicodeSim.Host
         }
 
         private const string VersionUsage = "ctsim --version [--json]";
-        private const string ServersUsage = "ctsim servers [--discovery dir] [--project dir [--root name]]";
+        private const string ServersUsage =
+            "ctsim servers [--discovery dir] [--project dir [--root name]] [--install folder] [--map from>to]...";
 
         internal static int Version(string[] args)
         {
@@ -89,11 +90,27 @@ namespace CicodeSim.Host
             string? folder,
                 project,
                 root;
+            CicodeSim.Project.InstallSpec? install = null;
             try
             {
                 folder = CliArgs.TakeOption(args, "--discovery");
                 project = CliArgs.TakeOption(args, "--project");
                 root = CliArgs.TakeOption(args, "--root");
+                string? installFolder = CliArgs.TakeOption(args, "--install");
+                var maps = new System.Collections.Generic.List<string>();
+                for (
+                    string? x = CliArgs.TakeOption(args, "--map");
+                    x != null;
+                    x = CliArgs.TakeOption(args, "--map")
+                )
+                    maps.Add(x);
+                if (installFolder != null || maps.Count > 0)
+                    install = ServeCommand.InstallRequest(installFolder, maps);
+            }
+            catch (FormatException e)
+            {
+                Console.Error.WriteLine("ctsim servers: --map: " + e.Message);
+                return 2;
             }
             catch (ArgumentException e)
             {
@@ -112,7 +129,10 @@ namespace CicodeSim.Host
                 NewLine = "\n",
             };
             foreach (var e in Discovery.List(folder))
-                if (project == null || e.Matches(project, root))
+                if (
+                    (project == null || e.Matches(project, root))
+                    && (install == null || e.SameInstall(install))
+                )
                     w.WriteLine(e.ToJson().Dump());
             w.Flush();
             return 0;

@@ -16,7 +16,8 @@ namespace CicodeSim.Host
     /// <summary>The compiled-code commands: pcode, check, run, sweep and bench.</summary>
     internal static class VmCommands
     {
-        public const string DefaultUser = @"C:\ProgramData\AVEVA Plant SCADA 2023 R2\User";
+        /// <summary>The active install's User folder (Project.Install).</summary>
+        public static string DefaultUser => CicodeSim.Project.Install.Current.RequireUserDir();
 
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 

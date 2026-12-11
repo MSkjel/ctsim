@@ -77,7 +77,7 @@ namespace CicodeSim.Project
                 Installs.Add(new InstallInfo(WinPath.Full(live), true));
                 if (otherInstalls)
                 {
-                    foreach (string u in Projects.SiblingInstallUserDirs(live))
+                    foreach (string u in Install.Current.OtherUserDirs(live))
                         Installs.Add(new InstallInfo(WinPath.Full(u), false));
                 }
             }
@@ -94,24 +94,17 @@ namespace CicodeSim.Project
                 topo = new Dictionary<string, ProjectInfo>(StringComparer.Ordinal);
                 var order = new List<string>(); // the order the projects were found
                 string ud = install.UserDir;
-                string master = WinPath.Join(ud, "MASTER.DBF");
-                if (!WinPath.IsFile(master))
-                    master = WinPath.Join(ud, "master.dbf");
-                if (WinPath.IsFile(master))
+                foreach (var row in Install.Current.Registered(ud))
                 {
-                    foreach (DbfRow row in Dbf.CitectRows(master))
-                    {
-                        string name = CitectText.Trim(row.Get("NAME")),
-                            path = CitectText.Trim(row.Get("PATH"));
-                        if (name.Length == 0 || path.Length == 0)
-                            continue;
-                        path = WinPath.Clean(path);
-                        string low = CitectText.Lower(name);
-                        if (topo.ContainsKey(low))
-                            continue;
-                        topo[low] = new ProjectInfo(name, path, install, true, WinPath.IsDir(path));
-                        order.Add(low);
-                    }
+                    string low = CitectText.Lower(row.Name);
+                    topo[low] = new ProjectInfo(
+                        row.Name,
+                        row.Folder,
+                        install,
+                        true,
+                        WinPath.IsDir(row.Folder)
+                    );
+                    order.Add(low);
                 }
                 var registeredDirs = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var p in topo.Values)

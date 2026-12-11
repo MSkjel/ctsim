@@ -115,7 +115,8 @@ namespace CicodeSim.World
     /// <summary>The acceptance check of the World on real projects.</summary>
     public static class WorldCheck
     {
-        public const string DefaultUser = @"C:\ProgramData\AVEVA Plant SCADA 2023 R2\User";
+        /// <summary>The active install's User folder (Project.Install).</summary>
+        public static string DefaultUser => CicodeSim.Project.Install.Current.RequireUserDir();
         public static readonly string[] DefaultProjects = { "ExampleSA", "Example" };
 
         private static double WorkingSetMb()
@@ -129,8 +130,9 @@ namespace CicodeSim.World
 
         private static double R(double x, int d) => FloatText.Round(x, d);
 
-        public static JsonValue CheckOne(string project, string rootMode = "self", string user = DefaultUser)
+        public static JsonValue CheckOne(string project, string rootMode = "self", string? user = null)
         {
+            user ??= DefaultUser;
             string pdir = Path.Combine(user, project);
             double baseWs = WorkingSetMb(),
                 baseManaged = ManagedMb();

@@ -438,6 +438,9 @@ namespace CicodeSim.Sim
         /// <summary>The install's data folder (the User folder's parent), ''.</summary>
         public string InstallDir { get; }
 
+        /// <summary>The install the projects are read from.</summary>
+        public Project.Install Install { get; }
+
         /// <summary>What loading did not do (the compile seam's notes).</summary>
         public List<string> LoadNotes { get; } = new List<string>();
         public DateTime StartedUtc { get; } = DateTime.UtcNow;
@@ -590,7 +593,14 @@ namespace CicodeSim.Sim
                 Reports.Start(Host, Vm);
             }
             UserDir = FindUserDir(dir);
-            InstallDir = UserDir.Length > 0 ? (Path.GetDirectoryName(UserDir) ?? "") : "";
+            Install = Project.Install.Current;
+            InstallDir =
+                Install.UserDir != null
+                && UserDir.Length > 0
+                && Project.WinPath.Key(Install.UserDir) == Project.WinPath.Key(UserDir)
+                    ? Install.Folder ?? ""
+                : UserDir.Length > 0 ? (Path.GetDirectoryName(UserDir) ?? "")
+                : "";
             World.Clock.SetSpeed(options.Speed);
             World.Clock.SetMode(options.ClockMode == "pause" ? SimClock.Paused : options.ClockMode);
             World.Tags.SimulateUndefined = options.SimulateUndefined;
@@ -599,13 +609,9 @@ namespace CicodeSim.Sim
             Events.Error += OnHandlerError;
         }
 
-        private static string FindUserDir(string projectDir)
-        {
-            string? parent = Path.GetDirectoryName(projectDir);
-            if (parent != null && File.Exists(Path.Combine(parent, "MASTER.DBF")))
-                return parent;
-            return "";
-        }
+        /// <summary>The User folder for the project's includes; "" when none.</summary>
+        private static string FindUserDir(string projectDir) =>
+            Project.Install.Current.UserDirOf(projectDir) ?? "";
 
         // ------------------------------------------------------------------ the thread
         public bool IsSimThread => _thread != null && Thread.CurrentThread == _thread;
@@ -2915,6 +2921,7 @@ namespace CicodeSim.Sim
             o.Set("unit", unit);
             o.Set("user", UserDir);
             o.Set("install", InstallDir);
+            o.Set("installation", Install.ToJson());
             o.Set("functions", JsonValue.Of(Library.Functions.Count));
             o.Set("compile", Options.Compile);
             var notes = JsonValue.NewArray();

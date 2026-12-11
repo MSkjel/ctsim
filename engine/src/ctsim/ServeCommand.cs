@@ -18,8 +18,27 @@ namespace CicodeSim.Host
             + "            [--startup function|auto] [--tz zone] [--discovery dir] [--log]\n"
             + "            [--simulate-undefined] [--seed-trend-history]\n"
             + "            [--dll off|ask|on] [--sql off|ask|on] [--dll-allow path]... [--sql-allow database]...\n"
-            + "            [--dll-timeout seconds]\n"
+            + "            [--dll-timeout seconds] [--install folder] [--map from>to]...\n"
             + "ctsim dap --project <dir> (the same options)";
+
+        /// <summary>The install request of --install / --map over the environment's.</summary>
+        internal static CicodeSim.Project.InstallSpec InstallRequest(string? folder, List<string> maps)
+        {
+            var spec = CicodeSim.Project.InstallSpec.FromEnvironment();
+            if (folder != null)
+            {
+                spec.Folder = folder;
+                spec.Ini = null; // (an install folder has its own Config\citect.ini)
+            }
+            if (maps.Count > 0)
+            {
+                var rules = new List<CicodeSim.Project.PathRule>();
+                foreach (string m in maps)
+                    rules.Add(CicodeSim.Project.PathMap.ParseRule(m));
+                spec.Maps = new CicodeSim.Project.PathMap(rules);
+            }
+            return spec;
+        }
 
         public static int Run(List<string> args, bool dap)
         {
@@ -66,6 +85,14 @@ namespace CicodeSim.Host
             o.TracePath = CliArgs.TakeOption(args, "--trace");
             o.Startup = CliArgs.TakeOption(args, "--startup");
             string? tz = CliArgs.TakeOption(args, "--tz");
+            string? installFolder = CliArgs.TakeOption(args, "--install");
+            var mapTexts = new List<string>();
+            for (
+                string? x = CliArgs.TakeOption(args, "--map");
+                x != null;
+                x = CliArgs.TakeOption(args, "--map")
+            )
+                mapTexts.Add(x);
             if (project == null || args.Count > 0)
             {
                 Console.Error.WriteLine("usage: " + Usage.Replace("\n", "\n       "));
@@ -184,6 +211,20 @@ namespace CicodeSim.Host
                 Console.Error.WriteLine("--clock must be run or paused: " + o.ClockMode);
                 return 2;
             }
+            try
+            {
+                CicodeSim.Project.Install.Use(InstallRequest(installFolder, mapTexts));
+            }
+            catch (FormatException e)
+            {
+                Console.Error.WriteLine("--map: " + e.Message);
+                return 2;
+            }
+            if (installFolder != null && !CicodeSim.Project.WinPath.IsDir(installFolder))
+            {
+                Console.Error.WriteLine("--install: no such folder: " + installFolder);
+                return 1;
+            }
             Simulation? made = null;
             // a simulation's libraries run in a helper process (ctsim dllhost): one that crashes or
             // hangs does not take the simulator along
@@ -301,6 +342,7 @@ namespace CicodeSim.Host
             foreach (string r in sim.RootCandidates)
                 roots.Add(JsonValue.Of(r));
             o.Set("roots", roots);
+            o.Set("installation", sim.Install.ToJson());
             o.Set("loadMs", JsonValue.Of(sim.LoadMs));
             var w = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false))
             {

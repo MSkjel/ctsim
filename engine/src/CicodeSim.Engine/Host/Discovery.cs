@@ -59,6 +59,9 @@ namespace CicodeSim.Host
         /// <summary>When the server started (ISO 8601 UTC).</summary>
         public string Started = "";
 
+        /// <summary>The server's install; null before protocol revision 31.</summary>
+        public JsonValue? Installation;
+
         public JsonValue ToJson()
         {
             var o = JsonValue.NewObject();
@@ -81,6 +84,8 @@ namespace CicodeSim.Host
             o.Set("roots", roots);
             o.Set("user", User);
             o.Set("install", Install);
+            if (Installation != null)
+                o.Set("installation", Installation);
             o.Set("version", Version);
             o.Set("protocolRevision", JsonValue.Of(ProtocolRevision));
             o.Set("commit", Commit);
@@ -113,6 +118,8 @@ namespace CicodeSim.Host
                 Commit = o.Get("commit")?.Str ?? "",
                 BuildTime = o.Get("buildTime")?.Str ?? "",
                 Started = o.Get("started")?.Str ?? "",
+                Installation =
+                    o.Get("installation") is JsonValue inst && inst.Kind == JsonKind.Object ? inst : null,
             };
             var rs = o.Get("roots");
             if (rs != null && rs.Kind == JsonKind.Array)
@@ -141,6 +148,45 @@ namespace CicodeSim.Host
                 return false;
             return string.IsNullOrEmpty(root)
                 || string.Equals(root!.Trim(), Root, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Started with the same install request? An entry without one is the machine's, no rules.</summary>
+        public bool SameInstall(CicodeSim.Project.InstallSpec want)
+        {
+            string? folder = null,
+                ini = null;
+            var rules = new HashSet<string>(StringComparer.Ordinal);
+            var req = Installation?.Get("request");
+            if (req != null && req.Kind == JsonKind.Object)
+            {
+                if (req.Get("folder") is JsonValue f && f.Kind == JsonKind.String)
+                    folder = f.Str;
+                if (req.Get("ini") is JsonValue i && i.Kind == JsonKind.String)
+                    ini = i.Str;
+                if (req.Get("maps") is JsonValue ms && ms.Kind == JsonKind.Array)
+                    foreach (var r in ms.Items)
+                        if (r.Kind == JsonKind.Array && r.Items.Count >= 2)
+                            rules.Add(RuleKey(r.Items[0].Str, r.Items[1].Str));
+            }
+            var wantRules = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var r in want.Maps.Rules)
+                if (!r.Automatic)
+                    wantRules.Add(RuleKey(r.From, r.To));
+            return SamePath(folder, want.Folder) && SamePath(ini, want.Ini) && rules.SetEquals(wantRules);
+        }
+
+        private static string RuleKey(string from, string to) =>
+            CicodeSim.Project.WinPath.CaseKey(CicodeSim.Project.PathMap.Normal(from))
+            + CicodeSim.Project.PathMap.Arrow
+            + CicodeSim.Project.WinPath.CaseKey(CicodeSim.Project.PathMap.Normal(to));
+
+        private static bool SamePath(string? a, string? b)
+        {
+            if (a == null || b == null)
+                return a == null && b == null;
+            if (a.Length == 0 || b.Length == 0)
+                return a.Length == 0 && b.Length == 0; // (an ini of "" = no install)
+            return CicodeSim.Project.WinPath.Key(a) == CicodeSim.Project.WinPath.Key(b);
         }
 
         /// <summary>ISO 8601 UTC with milliseconds of a FILETIME ('' for 0).</summary>

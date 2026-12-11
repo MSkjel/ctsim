@@ -37,13 +37,7 @@ namespace CicodeSim.Project
 
         private static string NormKey(string path) => WinPath.Key(path);
 
-        private static List<string> UserDirs(string projectDir)
-        {
-            string user = WinPath.DirName(WinPath.Full(projectDir));
-            var o = new List<string> { user };
-            o.AddRange(CicodeSim.Project.Projects.SiblingInstallUserDirs(user));
-            return o;
-        }
+        private static List<string> UserDirs(string projectDir) => Install.Current.UserDirsFor(projectDir);
 
         /// <summary>The projects compiling <paramref name="rootDir"/> compiles, in compile
         /// order. A name that is not registered is left out (the compiler stops with F4016).</summary>

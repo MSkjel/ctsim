@@ -14,12 +14,11 @@ namespace CicodeSim.Host
     /// <summary>Commands of the source front end: parse, funcsym, units, speed.</summary>
     internal static class FrontendCommands
     {
-        internal const string DefaultUser = @"C:\ProgramData\AVEVA Plant SCADA 2023 R2\User";
-
+        /// <summary>CICODESIM_CICODE_USER, else the active install's User folder.</summary>
         internal static string UserDir()
         {
             string? u = EngineEnv.Get("CICODE_USER");
-            return string.IsNullOrEmpty(u) ? DefaultUser : u!;
+            return string.IsNullOrEmpty(u) ? Install.Current.RequireUserDir() : u!;
         }
 
         internal static bool Handles(string cmd) =>

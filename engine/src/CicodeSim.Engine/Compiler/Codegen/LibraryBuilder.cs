@@ -604,7 +604,9 @@ namespace CicodeSim.Compiler.Codegen
             if (_paths.TryGetValue(p, out var s))
                 return s;
             s = null;
-            if (!string.IsNullOrEmpty(p.Folder))
+            if (!string.IsNullOrEmpty(p.Written))
+                s = p.Written; // the registry's row, as written (its folder may be mapped here)
+            else if (!string.IsNullOrEmpty(p.Folder))
             {
                 string? user = WinPath.DirName(WinPath.Clean(p.Folder!).TrimEnd('\\', '/'));
                 string? master = user != null ? Unit0.Find(user, "master.dbf") : null;

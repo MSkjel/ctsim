@@ -283,8 +283,11 @@ namespace CicodeSim.Sim
             if (live == null || src == null || NoSharedSource || !live.SourceInStep)
                 return null;
             string root = _sim.World.Unit.RootDir;
-            string mine = EffectiveUser(root, _sim.UserDir.Length > 0 ? _sim.UserDir : null);
-            return WinPath.Key(EffectiveUser(root, live.UserDir)) == WinPath.Key(mine) ? src : null;
+            string? mine = EffectiveUser(root, _sim.UserDir.Length > 0 ? _sim.UserDir : null);
+            string? theirs = EffectiveUser(root, live.UserDir);
+            bool same =
+                mine == null ? theirs == null : theirs != null && WinPath.Key(theirs) == WinPath.Key(mine);
+            return same ? src : null;
         }
 
         /// <summary>The unit and tag table Cicode text the project runs compiles against (report
@@ -303,14 +306,11 @@ namespace CicodeSim.Sim
         internal bool LastRowsShared;
 
         /// <summary>The user folder <see cref="Units.ForProject"/> takes for a project folder.</summary>
-        private static string EffectiveUser(string root, string? user)
+        private static string? EffectiveUser(string root, string? user)
         {
             if (user != null)
                 return user;
-            if (!WinPath.IsDir(root))
-                return Units.DefaultUser;
-            string? parent = WinPath.DirName(WinPath.Clean(WinPath.Full(root)).TrimEnd('\\', '/'));
-            return parent != null && Unit0.Find(parent, "master.dbf") != null ? parent : Units.DefaultUser;
+            return WinPath.IsDir(root) ? Install.Current.UnitUserDir(root) : Install.Current.UserDir;
         }
 
         /// <summary>Compile a page from its rows.</summary>
