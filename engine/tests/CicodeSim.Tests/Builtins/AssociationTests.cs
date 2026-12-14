@@ -466,6 +466,10 @@ namespace CicodeSim.Tests.Builtins
             Assert.True(tags.Format("?E?.Level", t, out long word, out string eu));
             Assert.Equal(TagTypesWord("###.#EU"), word);
             Assert.Equal("%", eu);
+            // ... with an element too: the item's tag still
+            Assert.True(tags.Format("?E?.Level.Valid.v", t, out word, out eu));
+            Assert.Equal(TagTypesWord("###.#EU"), word);
+            Assert.Equal("%", eu);
             // a tag without a FORMAT keeps the subscription's 0x206 (live: FP_* '0.00')
             Assert.True(tags.Format("?E?.Temp", t, out word, out _));
             Assert.Equal(0x206, word);

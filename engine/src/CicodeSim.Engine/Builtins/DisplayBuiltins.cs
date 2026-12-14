@@ -66,7 +66,7 @@ namespace CicodeSim.Builtins
         [Builtin(
             "WinNumber",
             Doc = "1193996",
-            Notes = "Empty name: the task's window (TaskContext; 0 for a task outside a page). A name: the window WinSetName gave it (case-sensitive std::map, guess), -1 when none."
+            Notes = "Empty name: the task's window (TaskContext; 0 for a task outside a page). A name: the window WinSetName gave it (without case), -1 when none."
         )]
         private static Value WinNumber(SimHost h, CicodeTask t, ArgList a)
         {
@@ -206,7 +206,7 @@ namespace CicodeSim.Builtins
             "PageGetInt",
             Doc = "1188747",
             Errors = "269 the window is not open (trapped, 0); 274 an empty label (trapped, 0)",
-            Notes = "atoi(label) = -2: the window's scan time. Else the window's integer variable (case-sensitive), 0 when missing. The variables are cleared when the window shows another page (verify)."
+            Notes = "atoi(label) = -2: the window's scan time. Else the window's integer variable (without case), 0 when missing. The variables are cleared when the window shows another page (verify)."
         )]
         private static Value PageGetInt(SimHost h, CicodeTask t, ArgList a)
         {

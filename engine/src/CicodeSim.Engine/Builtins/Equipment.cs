@@ -106,7 +106,8 @@ namespace CicodeSim.Builtins
                         if (noTermMatchesAll && value.Trim(' ', ',', '\t', '\n').Length == 0)
                             c.NoTerms = true;
                         var alts = new List<Regex>();
-                        foreach (string v in value.Split('|'))
+                        // alternatives: "*A*,*B*" or "*A*|*B*"
+                        foreach (string v in value.Split('|', ','))
                         {
                             string x = v.Trim();
                             if (x == "*")

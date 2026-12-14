@@ -385,7 +385,7 @@ namespace CicodeSim.Builtins
             TagArg = 0,
             Doc = "1192738",
             Errors = "557 name of 255+ characters; 274 empty name or bad mode; 424 tag not found; 348 unknown property; 282 mode 0 in foreground code (raised, '' returned)",
-            Notes = "Properties of the tag definition (variable.dbf / locvar.dbf, TagDef.Property, case-sensitive names); CachedMode 0 blocks one turn, 1..3 answer at once; -1 = [Client]TagReadCachedMode (default 3)."
+            Notes = "Properties of the tag definition (variable.dbf / locvar.dbf, TagDef.Property, names without case); CachedMode 0 blocks one turn, 1..3 answer at once; -1 = [Client]TagReadCachedMode (default 3)."
         )]
         private static Value TagGetProperty(SimHost h, CicodeTask t, ArgList a)
         {

@@ -443,14 +443,38 @@ namespace CicodeSim.World
 
         private string FullName => Cluster.Length > 0 ? Cluster + "." + Name : Name;
 
-        /// <summary>A TagGetProperty property (doc: 1192738; names are case sensitive), null
-        /// for an unknown one.</summary>
+        /// <summary>The TagGetProperty property names (doc: 1192738), matched without case.</summary>
+        private static readonly Dictionary<string, string> PropertyNames = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase
+        )
+        {
+            { "Address", "Address" },
+            { "ArraySize", "ArraySize" },
+            { "ClusterName", "ClusterName" },
+            { "DataBitWidth", "DataBitWidth" },
+            { "Description", "Description" },
+            { "EngUnitsHigh", "EngUnitsHigh" },
+            { "EngUnitsLow", "EngUnitsLow" },
+            { "Equipment", "Equipment" },
+            { "Format", "Format" },
+            { "FormatDecPlaces", "FormatDecPlaces" },
+            { "FormatWidth", "FormatWidth" },
+            { "FullName", "FullName" },
+            { "Item", "Item" },
+            { "RangeHigh", "RangeHigh" },
+            { "RangeLow", "RangeLow" },
+            { "TagName", "TagName" },
+            { "Type", "Type" },
+            { "Units", "Units" },
+        };
+
+        /// <summary>A TagGetProperty property, null for an unknown one.</summary>
         public string? Property(string name)
         {
             var (w, d, _) = TagTypes.FormatInfo(DisplayFormat);
             var (rz, rf) = RawRange();
             var (ez, ef) = EngRange();
-            switch (name)
+            switch (PropertyNames.TryGetValue(name, out string? canon) ? canon : name)
             {
                 case "Address":
                     return Address;
@@ -490,7 +514,7 @@ namespace CicodeSim.World
                     return EngUnits;
             }
             if (
-                name.StartsWith("Custom", StringComparison.Ordinal)
+                name.StartsWith("Custom", StringComparison.OrdinalIgnoreCase)
                 && name.Length == 7
                 && name[6] >= '1'
                 && name[6] <= '8'

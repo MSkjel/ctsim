@@ -344,7 +344,8 @@ namespace CicodeSim.Page
             var r = AssRules.Resolve(Display.World, name, e);
             if (r.Error != 0)
                 return false;
-            var d = Db.Find(r.Tag, r.Cluster);
+            // (an Equip.Item, with an element too: "?EQ?.Item.Valid.v", the variable tag behind it)
+            var d = Db.Find(r.Tag, r.Cluster) ?? Db.Resolve(r.Tag, "", "", r.Cluster).Tag;
             if (d == null)
                 return true;
             // the association's subscription starts at 0x206 / "" and takes the tag's "Units" and

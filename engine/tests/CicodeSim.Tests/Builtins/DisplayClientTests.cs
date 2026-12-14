@@ -285,7 +285,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(1, C(s, "WinNew", "Second").I);
             Assert.Equal(1, CallAt(s, 1, -1, "WinSetName", "Trend").I);
             Assert.Equal(1, C(s, "WinNumber", "Trend").I);
-            Assert.Equal(-1, C(s, "WinNumber", "trend").I); // case-sensitive (std::map)
+            Assert.Equal(1, C(s, "WinNumber", "trend").I); // without case
             Assert.Equal("Trend", C(s, "WinGetName", 1).S);
             Assert.Equal("Second Title", CallAt(s, 1, -1, "GetWinTitle").S);
             Assert.Equal(0, CallAt(s, 1, -1, "_WinTitle", "Hello").I);
@@ -412,6 +412,9 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, C(s, "_PageDisplay", "Main").I);
             Assert.Equal(0, C(s, "PageSetInt", "x", 5).I);
             Assert.Equal(5, C(s, "PageGetInt", "x").I);
+            Assert.Equal(5, C(s, "PageGetInt", "X").I); // names without case
+            Assert.Equal(0, C(s, "PageSetStr", "Tag1", "a").I);
+            Assert.Equal("a", C(s, "PageGetStr", "TAG1").S);
             // a locked page variable (the simulator's user locked it) keeps its value
             var w0 = s.W.Display.Windows[0];
             w0.LockedVars.Add(CicodeSim.World.Display.Window.VarKey("x", false));

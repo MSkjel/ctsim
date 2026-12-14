@@ -180,21 +180,25 @@ namespace CicodeSim.World.Display
         /// <summary>WinSetName's name, "" when none.</summary>
         public string Name = "";
 
-        /// <summary>PageSetInt / PageGetInt: std::map of std::string, case-sensitive.</summary>
-        public Dictionary<string, long> IntVars = new Dictionary<string, long>(StringComparer.Ordinal);
+        /// <summary>PageSetInt / PageGetInt, names without case.</summary>
+        public Dictionary<string, long> IntVars = new Dictionary<string, long>(
+            StringComparer.OrdinalIgnoreCase
+        );
 
         /// <summary>PageSetStr / PageGetStr.</summary>
-        public Dictionary<string, string> StrVars = new Dictionary<string, string>(StringComparer.Ordinal);
+        public Dictionary<string, string> StrVars = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase
+        );
 
         /// <summary>The page variables the window's code used since its page showed, first
         /// use first (a simulator view: the runtime keeps no such list). Str = PageGetStr /
         /// PageSetStr, else PageGetInt / PageSetInt.</summary>
         public readonly List<(string Name, bool Str)> VarNames = new List<(string, bool)>();
-        private readonly HashSet<string> _varSeen = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _varSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Page variables the simulator's user locked ('i:' / 's:' + name): PageSetInt /
         /// PageSetStr leave them as they are (a simulator-only feature; cleared with the page).</summary>
-        public readonly HashSet<string> LockedVars = new HashSet<string>(StringComparer.Ordinal);
+        public readonly HashSet<string> LockedVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>The last page state serial of a page shown in this window (PageRun): the
         /// next page shown here goes on from it, so the serials of a window only grow (a
@@ -444,7 +448,9 @@ namespace CicodeSim.World.Display
         /// <summary>This process shows windows: true in the simulator.</summary>
         public bool DisplayClient = true;
         public Window[] Windows { get; private set; }
-        public Dictionary<string, int> WindowNames = new Dictionary<string, int>(StringComparer.Ordinal);
+        public Dictionary<string, int> WindowNames = new Dictionary<string, int>(
+            StringComparer.OrdinalIgnoreCase
+        );
         public int Focus;
 
         /// <summary>The global flash phase, 0 / 1 (PageInfo 18 = phase + 1).</summary>

@@ -115,6 +115,8 @@ namespace CicodeSim.Tests.Builtins
             var s = Prog(
                 C("hi", "TagGetProperty", "Tank1_Level", "EngUnitsHigh", -1, ""),
                 C("units", "TagGetProperty", "Tank1_Level", "Units", -1, ""),
+                C("unitsLow", "TagGetProperty", "Tank1_Level", "units", -1, ""),
+                C("c1Low", "TagGetProperty", "Plant.Tank1.Level", "custom1", 1, ""),
                 C("c1", "TagGetProperty", "Plant.Tank1.Level", "Custom1", 1, ""),
                 C("eq", "TagGetProperty", "Tank1_Level", "Equipment", 2, ""),
                 C("bogus", "TagGetProperty", "Tank1_Level", "Bogus", -1, ""),
@@ -130,6 +132,9 @@ namespace CicodeSim.Tests.Builtins
             );
             Assert.Equal("100", S(s.Result("hi")));
             Assert.Equal("%", S(s.Result("units")));
+            // names without case
+            Assert.Equal("%", S(s.Result("unitsLow")));
+            Assert.Equal("levelsensor", S(s.Result("c1Low")));
             Assert.Equal("levelsensor", S(s.Result("c1")));
             Assert.Equal("Plant.Tank1", S(s.Result("eq")));
             var r = s.Call("bogus");
@@ -660,6 +665,31 @@ namespace CicodeSim.Tests.Builtins
             t = vm.TaskForCall("now", Array.Empty<Value>());
             vm.Run(t);
             Assert.Equal(TaskState.Stop, t.State); // the clock's time needs no World
+        }
+
+        [Fact]
+        public void BrowseFilterAlternativesTakeCommasAndPipes()
+        {
+            var names = new[] { "Plant.A.Valve1", "Plant.A.Light1", "Plant.A.Room1", "Plant.B.Valve2" };
+            List<string> Hits(string filter)
+            {
+                var f = Browse.Compile(filter, "NAME");
+                var hits = new List<string>();
+                foreach (string n in names)
+                    if (Browse.Match(f, x => x == "NAME" ? n : null))
+                        hits.Add(n);
+                return hits;
+            }
+            // a group ANDs with the next; the values of one condition are alternatives
+            Assert.Equal(
+                new[] { "Plant.A.Valve1", "Plant.A.Light1" },
+                Hits("Name=Plant.A*;Name=*Valve*,*Hatch*,*.Light*;")
+            );
+            Assert.Equal(
+                Hits("Name=Plant.A*;Name=*Valve*,*.Light*"),
+                Hits("Name=Plant.A*;Name=*Valve*|*.Light*")
+            );
+            Assert.Equal(new[] { "Plant.A.Room1", "Plant.B.Valve2" }, Hits("Name=NOT *Valve1*,*Light*"));
         }
     }
 }
