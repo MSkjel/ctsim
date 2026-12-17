@@ -383,9 +383,14 @@ build has no providers.
 ### ctsim/params `{}` and ctsim/setParam `{section, name, value}`
 
 The parameters Cicode has read (ParameterGet) or written (ParameterPut), in first-read order:
-`{serial, params: [{section, name, value, default, source, reads, writes, users}]}`. `source`:
+`{serial, params: [{section, name, value, default, source, path?, reads, writes, users}]}`. `source`:
 `citect.ini`, `_PARAM.RDB`, `param.dbf`, `default`, `ParameterPut` or `simulator`. `users`: up to
-8 functions or page objects that used it. setParam writes the simulation's copy of citect.ini
+8 functions or page objects that used it. A file-backed value includes its file in `path`.
+Polling refreshes the table from the root `_PARAM.RDB` and newer parameter files in the
+compile unit. It updates values without counting another Cicode read or rerunning startup. A
+parameter deleted from a newer file keeps the value an older file holds until the root project
+is compiled. Only a polled simulation refreshes.
+setParam writes the simulation's copy of citect.ini
 (never the file); `""` restores the project's value.
 
 ### ctsim/user `{mode: "full" | "none" | "user", name?}`

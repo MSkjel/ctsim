@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Xml;
 using CicodeSim.Compiled;
@@ -16,25 +15,30 @@ namespace CicodeSim.Builtins
         /// 256+ characters does not fit and counts as not found there.</summary>
         private const int ParamBuffer = 0x100;
 
-        /// <summary>Look up one section: citect.ini first, then the compiled parameter records.</summary>
-        private static string? Lookup(ProcessData d, string section, string name) =>
-            Lookup(d, section, name, out _);
-
-        private static string? Lookup(ProcessData d, string section, string name, out string source)
+        private static string? Lookup(
+            ProcessData d,
+            string section,
+            string name,
+            out string source,
+            out string? path
+        )
         {
-            source = "";
+            path = null;
             if (d.Ini.TryGet(IniFiles.CitectIniKey, section, name, out string v) && v.Length > 0)
             {
                 source = "citect.ini";
                 return v.Length < ParamBuffer ? v : null;
             }
-            string? p = ParamRecord(d, section, name);
-            if (p != null && p.Length > 0 && p.Length < ParamBuffer)
-            {
-                source = d.ParamUncompiled ? "param.dbf" : "_PARAM.RDB";
-                return p;
-            }
-            return null;
+            source = "";
+            if (
+                Table(d)?.Find(section, name) is not { } entry
+                || entry.Value.Length == 0
+                || entry.Value.Length >= ParamBuffer
+            )
+                return null;
+            path = entry.Path;
+            source = path.EndsWith("_PARAM.RDB", StringComparison.Ordinal) ? "_PARAM.RDB" : "param.dbf";
+            return entry.Value;
         }
 
         /// <summary>Who uses a parameter: the Cicode function, else the page object.</summary>
@@ -49,59 +53,52 @@ namespace CicodeSim.Builtins
                 : t.Name;
         }
 
-        /// <summary>The first compiled parameter record of (section, name).</summary>
-        internal static string? ParamRecord(ProcessData d, string section, string name)
+        private static ParameterTable? Table(ProcessData d) =>
+            d.Host.World is { } world ? d.Parameters ??= new ParameterTable(world.Unit) : null;
+
+        internal static string? ParamRecord(ProcessData d, string section, string name) =>
+            Table(d)?.Find(section, name)?.Value;
+
+        internal static string? Get(SimHost h, string section, string name) =>
+            Get(ProcessData.Of(h), section, name, out _, out _);
+
+        private static string? Get(
+            ProcessData d,
+            string section,
+            string name,
+            out string source,
+            out string? path
+        ) =>
+            Lookup(d, "\\\\" + d.ComputerName + "\\" + section, name, out source, out path)
+            ?? Lookup(d, section, name, out source, out path);
+
+        internal static void Resolve(ProcessData d, ParamUse u)
         {
-            if (d.ParamIndex == null)
+            string? v = Get(d, u.Section, u.Name, out string source, out u.SourcePath);
+            if (v == null)
             {
-                // (section, name) in the C locale's lower case to the first record's DATA
-                var idx = new Dictionary<string, string>(StringComparer.Ordinal);
-                var f = d.CompiledTable("_PARAM");
-                if (f != null && f.Sections.TryGetValue("PARAM", out var sec))
-                {
-                    var fs = sec.Fields;
-                    FieldDesc? fsec = fs.Find(x => x.Name == "SECTION"),
-                        fname = fs.Find(x => x.Name == "NAME"),
-                        fdata = fs.Find(x => x.Name == "DATA");
-                    if (fsec != null && fname != null && fdata != null)
-                    {
-                        foreach (var (_, start) in f.RawRecords("PARAM"))
-                        {
-                            string k =
-                                A.CLower(f.DecodeField(fsec, start, sec.RecSize) as string ?? "")
-                                + "\0"
-                                + A.CLower(f.DecodeField(fname, start, sec.RecSize) as string ?? "");
-                            if (!idx.ContainsKey(k))
-                                idx[k] = f.DecodeField(fdata, start, sec.RecSize) as string ?? "";
-                        }
-                        d.ParamIndex = idx;
-                    }
-                }
-                if (d.ParamIndex == null)
-                {
-                    d.ParamIndex = idx;
-                    d.ParamUncompiled = true;
-                }
+                v = u.Default.Length < ParamBuffer ? u.Default : "";
+                source = "default";
             }
-            if (d.ParamUncompiled)
-                return d.Host.World?.Unit.Param(section, name);
-            return d.ParamIndex.TryGetValue(A.CLower(section) + "\0" + A.CLower(name), out string? v)
-                ? v
-                : null;
+            u.Value = v;
+            if (u.Source != "simulator" || source != "citect.ini")
+                u.Source = source;
         }
 
-        /// <summary>ParameterGet's lookup ('\\computer\Section' first, then 'Section'), null when
-        /// not found: for the built-ins that read a [Section] ([Format] names).</summary>
-        internal static string? Get(SimHost h, string section, string name)
+        internal static void Refresh(ProcessData d)
         {
-            var d = ProcessData.Of(h);
-            return Lookup(d, "\\\\" + d.ComputerName + "\\" + section, name) ?? Lookup(d, section, name);
+            if (d.Parameters?.Refresh() != true)
+                return;
+            foreach (var u in d.ParamOrder)
+                if (u.Source is "_PARAM.RDB" or "param.dbf" or "default" or "")
+                    Resolve(d, u);
+            d.ParamSerial++;
         }
 
         [Builtin(
             "ParameterGet",
             Doc = "1188602",
-            Notes = "Looks up '\\\\<computer name>\\Section' first, then 'Section'; in each citect.ini (the process's copy first: ParameterPut) then the compiled parameter records (_PARAM.RDB of the running project, first match without case; param.dbf when uncompiled). An empty citect.ini value falls through to the records (the read returns its length); an empty DATA counts as not found; a value of 256+ characters is not found. Not found: Default (when it fits, else ''). The runtime's alarm for a protected parameter (error 531) is not simulated."
+            Notes = "Looks up '\\\\<computer name>\\Section' first, then 'Section'; in each citect.ini (the process's copy first: ParameterPut) then project parameters (the root _PARAM.RDB plus newer _PARAM.RDB and param.dbf files in its compile unit, newest match first). An empty citect.ini value falls through to the records (the read returns its length); an empty DATA counts as not found; a value of 256+ characters is not found. Not found: Default (when it fits, else ''). The runtime's alarm for a protected parameter (error 531) is not simulated."
         )]
         private static Value ParameterGet(SimHost h, CicodeTask t, ArgList a)
         {
@@ -109,23 +106,13 @@ namespace CicodeSim.Builtins
             string section = A.S(a.Get(0)),
                 name = A.S(a.Get(1)),
                 def = A.S(a.Get(2));
-            string? v = Lookup(d, "\\\\" + d.ComputerName + "\\" + section, name, out string src);
-            if (v == null)
-                v = Lookup(d, section, name, out src);
-            if (v == null)
-            {
-                v = def.Length < ParamBuffer ? def : "";
-                src = "default";
-            }
             var u = d.UseOf(section, name);
-            u.Value = v;
             u.Default = def;
-            if (u.Source != "simulator" || src != "citect.ini")
-                u.Source = src;
+            Resolve(d, u);
             u.Reads++;
             u.AddUser(UserOf(t));
             d.ParamSerial++;
-            return W.S(C.Cut(v));
+            return W.S(C.Cut(u.Value));
         }
 
         [Builtin(
@@ -141,6 +128,7 @@ namespace CicodeSim.Builtins
             var u = d.UseOf(A.S(a.Get(0)), A.S(a.Get(1)));
             u.Value = A.S(a.Get(2));
             u.Source = "ParameterPut";
+            u.SourcePath = null;
             u.Writes++;
             u.AddUser(UserOf(t));
             d.ParamSerial++;

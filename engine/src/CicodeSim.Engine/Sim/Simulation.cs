@@ -2317,12 +2317,15 @@ namespace CicodeSim.Sim
         }
 
         /// <summary>ctsim/params: {serial, params: [{section, name, value, default, source,
-        /// reads, writes, users}]} (the parameters Cicode read or wrote, first-read order).</summary>
+        /// path?, reads, writes, users}]} (the parameters Cicode read or wrote, first-read
+        /// order; the table refreshed from the parameter files first).</summary>
         public JsonValue ParamsJson()
         {
             var b = JsonValue.NewObject();
             var arr = JsonValue.NewArray();
             var d = CicodeSim.Builtins.ProcessData.Existing(Host);
+            if (d != null)
+                Params.Refresh(d);
             b.Set("serial", JsonValue.Of(d?.ParamSerial ?? 0));
             if (d != null)
                 foreach (var u in d.ParamOrder)
@@ -2333,6 +2336,8 @@ namespace CicodeSim.Sim
                     o.Set("value", u.Value);
                     o.Set("default", u.Default);
                     o.Set("source", u.Source);
+                    if (u.SourcePath != null)
+                        o.Set("path", u.SourcePath);
                     o.Set("reads", JsonValue.Of(u.Reads));
                     o.Set("writes", JsonValue.Of(u.Writes));
                     var us = JsonValue.NewArray();
@@ -2359,9 +2364,13 @@ namespace CicodeSim.Sim
             {
                 u.Value = value;
                 u.Source = "simulator";
+                u.SourcePath = null;
             }
-            else if (u.Source == "simulator")
+            else
+            {
                 u.Source = "";
+                Params.Resolve(d, u);
+            }
             d.ParamSerial++;
             return ParamsJson();
         }

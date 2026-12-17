@@ -15,7 +15,7 @@ namespace CicodeSim.Builtins
         public string Section = "";
         public string Name = "";
 
-        /// <summary>The value the last read got (or the last write set).</summary>
+        /// <summary>The current value shown to the viewer.</summary>
         public string Value = "";
 
         /// <summary>The default the last read passed.</summary>
@@ -24,6 +24,7 @@ namespace CicodeSim.Builtins
         /// <summary>Where the value came from: citect.ini, _PARAM.RDB, param.dbf, default,
         /// ParameterPut (Cicode wrote it), simulator (set in the simulator).</summary>
         public string Source = "";
+        internal string? SourcePath;
         public int Reads;
         public int Writes;
 
@@ -102,9 +103,7 @@ namespace CicodeSim.Builtins
         /// <summary>Variable tag to the time-stamped alarms that read it (AlarmNotifyVarChange).</summary>
         internal Dictionary<string, List<string>>? TimestampedInputs;
 
-        /// <summary>The compiled parameter records (Params.ParamRecord); ParamUncompiled = none: param.dbf.</summary>
-        internal Dictionary<string, string>? ParamIndex;
-        internal bool ParamUncompiled;
+        internal ParameterTable? Parameters;
 
         /// <summary>The parameters Cicode read (ParameterGet) or wrote (ParameterPut, ctsim/
         /// setParam), by (section, name) in lower case, in first-read order (ctsim/params).</summary>
