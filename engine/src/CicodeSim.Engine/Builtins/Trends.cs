@@ -476,7 +476,7 @@ namespace CicodeSim.Builtins
             Doc = "1193855",
             Blocking = true,
             Errors = "274 an empty tag, a negative Time or Period, a Length of 32000+ (raised, 0) or above 4000 ([Trend]MaxRequestLength) (raised, 0); 289 an unknown trend (raised, 0); 282 in foreground code (raised, 0)",
-            Notes = "Length samples Period seconds apart (0 = the trend's sample period) ending at Time + Milliseconds (0 = now), newest first (DisplayMode + 2: oldest first), from the World's tag change log of the trend's expression (a variable tag or Equip.Item; another expression gives invalid samples): each sample is the value at that time (step; the condense / stretch modes are not simulated). Times before the log knows the value, and bad-quality values, are TrnGetInvalidValue(); DisplayMode bit 1 clear writes them as 0. Fills the REAL array the Table argument starts (a local variable: its one element); returns Length. Waits one turn."
+            Notes = "Length samples Period seconds apart (0 = the trend's sample period) ending at Time + Milliseconds (0 = now), newest first (DisplayMode + 2: oldest first). The trend's samples, one each sample period, are the values of its tag in the World's tag change log, or those of its expression (sampled from the first pen or TrnGetTable that reads it; before that invalid). A Period above the sample period condenses the samples of each period: their mean (0), lowest (4), highest (8) or newest (12). A shorter one gives the last sample (0), a straight line between the samples around it (128) or only the samples themselves, else invalid (256). Not simulated: the gap fill (the simulated trends miss no sample) and the synchronising to the display period (rows are at the exact times asked). Rows in the future, before the value is known and of bad quality are TrnGetInvalidValue(); DisplayMode bit 1 clear writes them as 0. Fills the REAL array the Table argument starts (a local variable: its one element); returns Length. Waits one turn."
         )]
         private static Value TrnGetTable(SimHost h, CicodeTask t, ArgList a)
         {
@@ -514,33 +514,49 @@ namespace CicodeSim.Builtins
                     W.Raise(t, Codes.NameNotFound);
                     return W.I(0);
                 }
-                double p = period > 0 ? period : SamplePeriod(r);
+                double sample = SamplePeriod(r),
+                    p = period > 0 ? period : sample;
                 string expr = Get(r, "EXPR");
-                var def = w.Tags.Find(expr) ?? w.Tags.FindItem(expr);
-                double end = time == 0 ? w.Clock.Now() : time + ms / 1000.0 - w.Clock.StartUnix;
+                string? single = (w.Tags.Find(expr) ?? w.Tags.FindItem(expr))?.Name;
+                var tt = TrendTags.Of(w);
+                if (single == null && !tt.IsSampled(r.Name))
+                {
+                    tt.WantSamples?.Invoke(r.Name);
+                    h.Note(
+                        t,
+                        "TrnGetTable: "
+                            + r.Name
+                            + (
+                                tt.IsSampled(r.Name)
+                                    ? " trends an expression, sampled from now on: earlier samples are invalid"
+                                    : " trends an expression that is not compiled: its samples are invalid"
+                            )
+                    );
+                }
+                double? Good(bool known, double v, ulong q) =>
+                    known && (q & 0xC0) != 0 && !double.IsNaN(v) ? v : (double?)null;
+                double now = w.Clock.Now(),
+                    end = time == 0 ? now : time + ms / 1000.0 - w.Clock.StartUnix;
+                var rows = new TrendTable(
+                    single != null
+                        ? (x => Good(hist.TryValueAt(single, x, out double v, out ulong q), v, q))
+                        : (x => Good(tt.TrySampleAt(r.Name, x, out double v, out ulong q), v, q)),
+                    single != null ? (x => hist.NextChange(single, x)) : (x => tt.NextSample(r.Name, x)),
+                    (a0, a1) => TrendArchive.Written(h, tag, a0 + w.Clock.StartUnix, a1 + w.Clock.StartUnix),
+                    sample,
+                    p,
+                    now,
+                    mode
+                );
                 bool oldestFirst = (mode & 2) != 0,
                     keep = (mode & 1) != 0;
                 for (int i = 0; i < length; i++)
-                {
-                    double at = end - i * p;
-                    double v = Invalid;
-                    // (a sample Cicode wrote with TrnSetTable first)
-                    if (TrendArchive.TryWritten(h, tag, at + w.Clock.StartUnix, p, out double written))
-                    {
-                        Put(t, table, oldestFirst ? (int)(length - 1 - i) : i, written);
-                        continue;
-                    }
-                    if (
-                        def != null
-                        && hist.TryValueAt(def.Name, at, out double x, out ulong q)
-                        && (q & 0xC0) != 0
-                    )
-                        v = x;
-                    if (!keep && Validity(v) != 0)
-                        v = 0.0;
-                    int k = oldestFirst ? (int)(length - 1 - i) : i;
-                    Put(t, table, k, v);
-                }
+                    Put(
+                        t,
+                        table,
+                        oldestFirst ? (int)(length - 1 - i) : i,
+                        rows.Value(end - i * p) ?? (keep ? Invalid : 0.0)
+                    );
                 return W.I(length);
             });
         }

@@ -43,7 +43,10 @@ namespace CicodeSim.Compiler.Codegen
                 {
                     // (one listing gives each file's time and size)
                     foreach (var f in new DirectoryInfo(p.Folder!).EnumerateFiles())
-                        if (f.Extension.Equals(".ci", StringComparison.OrdinalIgnoreCase) || Tables.Contains(f.Name))
+                        if (
+                            f.Extension.Equals(".ci", StringComparison.OrdinalIgnoreCase)
+                            || Tables.Contains(f.Name)
+                        )
                             s.Add(f);
                 }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)

@@ -212,6 +212,31 @@ namespace CicodeSim.Tests.Page
         }
 
         [Fact]
+        public void APartNotSimulatedIsCountedWhenItIsUsed()
+        {
+            var (a, _) = TrendPage();
+            int Counted(string name, params object[] args)
+            {
+                var (v, t) = Call(a, name, args);
+                Assert.Equal(0, v.I);
+                t.Vm.NotSimulatedCounts.TryGetValue(name, out int n);
+                t.Vm.NotSimulatedCounts.Remove(name);
+                return n;
+            }
+            Assert.Equal(1, Counted("DspStatus", 30, 1));
+            Assert.Equal(1, Counted("TrnSetEvent", 30, 1, 5));
+            Assert.Equal(0, Counted("AlarmFilterOpen", "Mine", 1, 0));
+            Assert.Equal(1, Counted("AlarmFilterOpen", "Mine", 0, 1));
+            Assert.Equal(0, Counted("Login", "Op", "pw"));
+            Assert.Equal(0, Counted("Login", "Op", "pw", 0, ""));
+            Assert.Equal(1, Counted("Login", "Op", "pw", 0, "French"));
+            // refused for its arguments: not counted
+            var bad = Call(a, "DspStatus", 31999, 1);
+            Assert.Equal(274, bad.v.I);
+            Assert.DoesNotContain("DspStatus", bad.t.Vm.NotSimulatedCounts.Keys);
+        }
+
+        [Fact]
         public void TrendMarkersArePlacedOnTheTrendAndSentInItsState()
         {
             var (a, r) = TrendPage();

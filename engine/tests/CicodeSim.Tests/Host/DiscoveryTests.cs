@@ -103,7 +103,14 @@ namespace CicodeSim.Tests.Host
             File.SetLastWriteTimeUtc(tmp, DateTime.UtcNow.AddMinutes(-5));
             // files that are not ours stay, however old: other JSON, a copy of a dead entry
             // under another name, another program's temporary file
-            var others = new[] { "junk.json", "settings.json", "copy of dead-1.json", "work.tmp", "a.json.tmp" };
+            var others = new[]
+            {
+                "junk.json",
+                "settings.json",
+                "copy of dead-1.json",
+                "work.tmp",
+                "a.json.tmp",
+            };
             foreach (string n in others)
             {
                 string p = Path.Combine(_dir, n);

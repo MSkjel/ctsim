@@ -38,9 +38,7 @@
       <Output TaskParameter="Items" ItemName="_Hashed" />
     </GetFileHash>
     <ItemGroup>
-      <_StampLine
-        Include="$([MSBuild]::MakeRelative('$(_EngineFolder)', '%(_Hashed.FullPath)'))|%(_Hashed.FileHash)"
-      />
+      <_StampLine Include="$([MSBuild]::MakeRelative('$(_EngineFolder)', '%(_Hashed.FullPath)'))|%(_Hashed.FileHash)" />
     </ItemGroup>
     <WriteLinesToFile
       File="$(IntermediateOutputPath)sources.txt"

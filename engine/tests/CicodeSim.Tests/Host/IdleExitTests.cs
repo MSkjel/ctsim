@@ -100,8 +100,7 @@ namespace CicodeSim.Tests.Host
             + " --discovery "
             + ServerProcess.Quote(Path.Combine(_dir, "disc"));
 
-        private int Listed() =>
-            Discovery.List(Path.Combine(_dir, "disc")).Count;
+        private int Listed() => Discovery.List(Path.Combine(_dir, "disc")).Count;
 
         [ProjectFact]
         public void APrivateServerIsNotListedAndServesItsStarter()

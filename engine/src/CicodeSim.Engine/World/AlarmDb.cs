@@ -1274,22 +1274,31 @@ namespace CicodeSim.World
             return n != 0;
         }
 
+        private static string Short(string s) => s.Length > 31 ? s.Substring(0, 31) : s;
+
         /// <summary>A hardware alarm (the VM's hardware errors, a driver error): ON
-        /// unacknowledged; the same code and name again counts up.</summary>
+        /// unacknowledged; the same code and name again counts up and takes the new page and
+        /// description (<paramref name="page"/>, <paramref name="errDesc"/>: 31 characters each, as
+        /// the runtime keeps them).</summary>
         public HardwareAlarm RaiseHardware(
             long code,
             string desc = "",
             string name = "Cicode",
-            string page = ""
+            string page = "",
+            string errDesc = ""
         )
         {
             double now = Clock.Now();
+            page = Short(page);
+            errDesc = Short(errDesc);
             foreach (var hw0 in HardwareAlarms)
             {
                 if (hw0.Code == code && hw0.Name == name && hw0.St.InList)
                 {
                     hw0.Count++;
                     hw0.St.Time = now;
+                    hw0.Page = page;
+                    hw0.ErrDesc = errDesc;
                     return hw0;
                 }
             }
@@ -1298,7 +1307,7 @@ namespace CicodeSim.World
                 desc.Length > 0 ? desc
                 : msg.Length > 0 ? msg
                 : "Hardware error " + code.ToString(CultureInfo.InvariantCulture);
-            var hw = new HardwareAlarm(code, d, name, page);
+            var hw = new HardwareAlarm(code, d, name) { Page = page, ErrDesc = errDesc };
             hw.St.On = true;
             hw.St.Ack = false;
             hw.St.InList = true;
@@ -2010,13 +2019,13 @@ namespace CicodeSim.World
                     sv = a.Item;
                     break;
                 case "millisec":
-                    iv = st.Transitions != 0 ? MsPart(Ft(st.OnTime)) : 0;
+                    iv = st.OnTime != null ? MsPart(Ft(st.OnTime.Value)) : 0;
                     break;
                 case "name":
                     sv = a.Name;
                     break;
                 case "ontime":
-                    iv = st.Transitions != 0 ? UnixPart(Ft(st.OnTime)) : 0;
+                    iv = st.OnTime != null ? UnixPart(Ft(st.OnTime.Value)) : 0;
                     break;
                 case "time":
                     iv = st.Transitions != 0 ? UnixPart(Ft(st.Time)) : 0;

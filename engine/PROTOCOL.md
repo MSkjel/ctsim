@@ -955,7 +955,7 @@ they changed. A ciText.ComboBox entry also includes `items`, its ordered list of
   - `kind`: `hardware`, `task` (a task halted), `message` (TraceMsg, ErrLog, DspError, prompts,
     kernel messages), `reload`, `load`, `startup`, `simulator`, `internal` or `handler`.
   - `code`: a hardware error's number; `call`: the built-in that raised it with its argument
-    values; `tag`: the tag a failing read named.
+    values; `tag`: the tag a failing read or a refused write named.
   - `stack`: the task's call stack, innermost first, `[{function, file?, line?, args?}]` (at most
     32).
   - `window`, `page`, `an`, `source`: the page code that ran (`visible`, `touch.down`,
@@ -965,8 +965,9 @@ they changed. A ciText.ComboBox entry also includes `items`, its ordered list of
   - Rate limits: non-halting errors from a background task at most 20 per 10 s per (code,
     function, built-in); from page code once per 10 s per object, and not at all when ErrSet
     suppresses them.
-- **ctsim/notSimulated** `{"function", "count"}`: a non-simulated built-in (the task halts) or a
-  stub (it returns its documented result) was called; at most once per scan.
+- **ctsim/notSimulated** `{"function", "count"}`: a non-simulated built-in (the task halts), a
+  stub (it returns its documented result) or a part of a built-in that is not simulated (its
+  notes in `builtins/behaviour.json`, status `partial`) was called; at most once per scan.
 - **ctsim/taskStarted** `TASK`, **ctsim/taskExited** `TASK`. At most 100 per second are sent
   individually; the rest of a busy second are summarised in one `ctsim/log` line. Halted tasks
   are always sent.

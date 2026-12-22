@@ -68,7 +68,8 @@ namespace CicodeSim.Vm
             LineHook? hook = vm.LineHook;
             Recorder? rec = vm.Recorder;
             FunctionProfile? fprof = vm.Functions;
-            int maxOps = cfg.MaxSliceOps;
+            long maxOps = fg ? cfg.ForegroundOps : cfg.MaxSliceOps;
+            long realStart = fg && cfg.RealTimePage ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             bool fullSlice = cfg.FullTimeSlice;
             LoopProbe? probe = task.Probe;
             if (probe == null)
@@ -431,11 +432,7 @@ namespace CicodeSim.Vm
                                     ip = tv != 0 ? x.Next : x.A;
                                 else
                                     ip = tv != 0 ? x.A : x.Next;
-                                if (
-                                    probe != null
-                                    && ip <= cur
-                                    && probe.Jump(vm, task, code, ip, bas, sp)
-                                )
+                                if (probe != null && ip <= cur && probe.Jump(vm, task, code, ip, bas, sp))
                                     goto polls;
                             }
                             break;
@@ -669,6 +666,13 @@ namespace CicodeSim.Vm
                             task.NowFt = clock.NowFiletime();
                             used = clock.MonotonicMs() - startMs;
                         }
+                        if (realStart != 0)
+                            used = Math.Max(
+                                used,
+                                (System.Diagnostics.Stopwatch.GetTimestamp() - realStart)
+                                    * 1000.0
+                                    / System.Diagnostics.Stopwatch.Frequency
+                            );
                         if (
                             used >= budget
                             || (maxOps != 0 && opsDone >= maxOps)

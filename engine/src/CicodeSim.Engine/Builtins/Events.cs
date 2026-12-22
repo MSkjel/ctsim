@@ -35,7 +35,7 @@ namespace CicodeSim.Builtins
             Doc = "1105349",
             Effects = "sets the handler of an event type",
             Errors = "274 a type of 256+ (returned)",
-            Notes = "Fn is the handler's name (the compiler passes a FUNCTION argument as its name); an unknown name (0 among them) clears the type (-1)."
+            Notes = "Fn is the handler's name (the compiler passes a FUNCTION argument as its name); an unknown name (0 among them) clears the type (-1). The simulation raises 2 (an error in Cicode; a handler that returns 1 handled it: no hardware alarm, the task goes on), 4, 5, 8, 9 (pages) and 23 (a new hardware alarm)."
         )]
         private static Value OnEvent(SimHost h, CicodeTask t, ArgList a)
         {

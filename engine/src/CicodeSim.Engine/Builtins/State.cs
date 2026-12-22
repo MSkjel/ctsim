@@ -58,9 +58,11 @@ namespace CicodeSim.Builtins
 
             add(
                 "IsError",
-                "(returns the last error and clears it); live: IsError = 0 on a fresh task",
+                "(returns the last error and clears it; in an OnEvent handler an error runs, the code of that error); live: IsError = 0 on a fresh task",
                 (t, a) =>
                 {
+                    if (t.Vm.Raising)
+                        return I(t.Vm.RaisedCode);
                     int e = t.Error;
                     t.Error = 0;
                     return I(e);

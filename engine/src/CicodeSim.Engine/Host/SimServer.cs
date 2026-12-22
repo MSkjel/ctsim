@@ -239,8 +239,7 @@ namespace CicodeSim.Host
         {
             var l = Listener.Open(Id, onlyPid);
             Listener = l;
-            l.Error += e =>
-                Simulation.Note("warning", "the listener: " + e.Message);
+            l.Error += e => Simulation.Note("warning", "the listener: " + e.Message);
             l.Start((stream, name) => AddConnection(stream, stream, name));
             if (onlyPid != null)
                 return;

@@ -37,6 +37,17 @@ namespace CicodeSim.Vm
         public FunctionProfile? Functions;
         public ErrorHook? ErrorHook;
 
+        /// <summary>Raises a hardware alarm (the World's alarm list, the OnEvent type 23
+        /// handler): the only way the VM raises one.</summary>
+        public HardwareAlarmHook? HardwareAlarm;
+
+        /// <summary>An error is being raised: its handlers run now, and IsError() answers
+        /// <see cref="RaisedCode"/> in them (the runtime's process-wide flag; a failed tag write
+        /// raises its hardware alarm without it).</summary>
+        public bool Raising { get; private set; }
+
+        public int RaisedCode { get; private set; }
+
         /// <summary>Called after every raised hardware error once the VM has decided whether it
         /// halts the task (the debugger's error report).</summary>
         public ErrorReportHook? ErrorReport;
@@ -90,6 +101,7 @@ namespace CicodeSim.Vm
             GlbStr = new string[Config.GlobalStr];
             for (int k = 0; k < GlbStr.Length; k++)
                 GlbStr[k] = "";
+            (builtins as IVmHost)?.Attach(this);
         }
 
         // ------------------------------------------------------------------ code / variables
@@ -416,7 +428,22 @@ namespace CicodeSim.Vm
                     + " Task="
                     + task.Name
             );
-            bool handled = ErrorHook != null && ErrorHook(task, code);
+            bool handled = false;
+            if (!task.NoDebug) // (a debugger's or viewer's own evaluation is not the project's code)
+            {
+                Raising = true;
+                RaisedCode = code;
+                try
+                {
+                    handled = ErrorHook != null && ErrorHook(task, code);
+                    if (!handled && level == 0)
+                        RaiseHardwareAlarm(task, code);
+                }
+                finally
+                {
+                    Raising = false;
+                }
+            }
             bool halting = !handled && level == 0 && halt && Config.HaltOnError;
             if (halting)
             {
@@ -428,7 +455,17 @@ namespace CicodeSim.Vm
             ErrorReport?.Invoke(task, code, halting, level > 0);
         }
 
-        /// <summary>An error that always halts.</summary>
+        /// <summary>The hardware alarm of an error in a task's code: the built-in and the function
+        /// it came from.</summary>
+        private void RaiseHardwareAlarm(CicodeTask task, int code) =>
+            HardwareAlarm?.Invoke(
+                code,
+                task.CurrentBuiltin >= 0 ? Table.Name(task.CurrentBuiltin) : "",
+                task.Func?.Name ?? ""
+            );
+
+        /// <summary>An error of the interpreter itself, that always halts: a hardware alarm at any
+        /// ErrSet level, and no OnEvent type 2 handler.</summary>
         public void Fatal(
             CicodeTask task,
             int code,
@@ -442,6 +479,8 @@ namespace CicodeSim.Vm
             if (opError)
                 task.SetOpError(code);
             Log?.Invoke(("Hardware alarm code " + code + " Task=" + task.Name + " " + reason).TrimEnd());
+            if (!task.NoDebug)
+                RaiseHardwareAlarm(task, code);
             task.State = TaskState.Halt;
             task.HaltCode = code;
             task.HaltReason = reason.Length > 0 ? reason : "hardware error " + code;

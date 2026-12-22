@@ -10,6 +10,11 @@ using Xunit;
 
 namespace CicodeSim.Tests.Host
 {
+    /// <summary>Tests of a running server and its real-time clock: alone, not beside others (they
+    /// measure speed and wait for answers).</summary>
+    [CollectionDefinition("ctsim server", DisableParallelization = true)]
+    public sealed class ServerCollection { }
+
     /// <summary>The R2 projects the server tests run (read only: a Simulation never writes
     /// into a project; a trace goes to a temporary file).</summary>
     public static class SimCorpus
@@ -161,6 +166,7 @@ namespace CicodeSim.Tests.Host
                     StartAlarms = startAlarms,
                     ScanMs = 50,
                     TimeZone = TimeZoneInfo.Utc,
+                    Locale = CicodeSim.Builtins.TimeLocale.Default,
                 }
             );
             sim.Start();

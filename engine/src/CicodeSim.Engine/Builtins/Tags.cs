@@ -161,22 +161,31 @@ namespace CicodeSim.Builtins
             return W.BlockOneTurn(t, "TagReadEx(" + name + ")", () => ReadNow(db, t, name, off, cl, true));
         }
 
-        /// <summary>The write TagWrite makes: the item checks, then the World's.</summary>
+        /// <summary>The write TagWrite makes: the item checks, then the World's. Waiting for the
+        /// write gives its own result (<paramref name="failed"/> = the server's, which is returned and
+        /// not raised); else a write its server refuses is a later hardware alarm,
+        /// as an assignment's.</summary>
         internal static int WriteName(
             TagDb db,
             CicodeTask t,
             string name,
             Value v,
             long offset,
-            string cluster
+            string cluster,
+            bool wait,
+            out bool failed
         )
         {
+            failed = false;
             Resolved r = Resolve(db, name, cluster);
             if (!r.Found)
                 return Codes.TagNotFound;
             if (r.Item.Length > 0 && r.Item != "v")
                 return Codes.InvalidArg;
-            return db.WriteResolved(r, TagDb.WVal.Of(v), Flags(t), Index(r, offset), "cicode");
+            var w = TagDb.WVal.Of(v);
+            return wait
+                ? db.WriteWait(r, w, Flags(t), Index(r, offset), t, out failed)
+                : db.WriteAsync(r, w, Flags(t), Index(r, offset), t);
         }
 
         [Builtin(
@@ -185,8 +194,8 @@ namespace CicodeSim.Builtins
             Doc = "1192756",
             Blocking = true,
             Effects = "writes the tag (asynchronous unless bSynch)",
-            Errors = "557 name of 255+ characters; 424 tag not found; 274 a value the tag cannot take; 257 out of range with ScaleCheck; 282 bSynch in foreground code (raised and returned)",
-            Notes = "sValue is converted to the tag's type; bSynch 1 blocks until the write is done (one turn)."
+            Errors = "557 name of 255+ characters; 424 tag not found; 274 an item other than .v; 259 past the tag's array; 282 bSynch in foreground code (raised and returned)",
+            Notes = "sValue is converted to the tag's type. Without bSynch a write the tag refuses (257 outside its range with ScaleCheck, 434 not a number, 9 read only) returns 0 and raises a hardware alarm when the write comes back, as an assignment does (the help says no hardware alarm: the code raises it). bSynch 1 blocks until the write is done (one turn) and returns that error, neither raised nor an alarm."
         )]
         private static Value TagWrite(SimHost h, CicodeTask t, ArgList a)
         {
@@ -205,14 +214,14 @@ namespace CicodeSim.Builtins
                 W.Raise(t, Codes.FgBlock);
                 return W.I(Codes.FgBlock);
             }
-            int code = WriteName(db, t, name, Value.Str(value), off, cl);
-            if (code != 0)
+            int code = WriteName(db, t, name, Value.Str(value), off, cl, synch, out bool failed);
+            if (code != 0 && !failed)
             {
                 W.Raise(t, code);
                 return W.I(code);
             }
             if (synch)
-                return W.BlockOneTurn(t, "TagWrite(" + name + ")", () => W.I(0));
+                return W.BlockOneTurn(t, "TagWrite(" + name + ")", () => W.I(code));
             return W.I(0);
         }
 
@@ -222,8 +231,8 @@ namespace CicodeSim.Builtins
             Doc = "1192757",
             Blocking = true,
             Effects = "writes nLength elements of the tag from the array",
-            Errors = "424 tag not found; 259 past the tag's array (returned)",
-            Notes = "Writes nValueArray elements one by one from nOffset (verify: the array argument is the first element passed by reference)."
+            Errors = "424 tag not found; 259 past the tag's array (raised and returned)",
+            Notes = "Writes nValueArray elements one by one from nOffset; a refused element is a later hardware alarm, or with bSynch 1 the returned error, as TagWrite's (verify: the array argument is the first element passed by reference)."
         )]
         private static Value TagWriteIntArray(SimHost h, CicodeTask t, ArgList a) =>
             WriteArray(h, t, a, "TagWriteIntArray");
@@ -234,7 +243,7 @@ namespace CicodeSim.Builtins
             Doc = "1192758",
             Blocking = true,
             Effects = "writes nLength elements of the tag from the array",
-            Errors = "424 tag not found; 259 past the tag's array (returned)",
+            Errors = "424 tag not found; 259 past the tag's array (raised and returned)",
             Notes = "As TagWriteIntArray (verify)."
         )]
         private static Value TagWriteRealArray(SimHost h, CicodeTask t, ArgList a) =>
@@ -251,8 +260,15 @@ namespace CicodeSim.Builtins
             long n = A.I(a.Get(1));
             Value arr = a.Get(2);
             long off = A.I(a.Get(3));
+            bool synch = A.I(a.Get(4)) != 0;
             string cl = A.S(a.Get(5));
+            if (synch && t.Foreground)
+            {
+                W.Raise(t, Codes.FgBlock);
+                return W.I(Codes.FgBlock);
+            }
             int code = 0;
+            bool failed = false;
             for (long i = 0; i < n && code == 0; i++)
             {
                 Value v;
@@ -266,11 +282,14 @@ namespace CicodeSim.Builtins
                     v = arr.T == Types.Variant ? Value.Deref(arr) : arr;
                 else
                     break;
-                code = WriteName(db, t, name, v, off + i, cl);
+                code = WriteName(db, t, name, v, off + i, cl, synch, out failed);
             }
-            if (code != 0)
+            if (code != 0 && !failed)
+            {
                 W.Raise(t, code);
-            return W.I(code);
+                return W.I(code);
+            }
+            return synch ? W.BlockOneTurn(t, fn + "(" + name + ")", () => W.I(code)) : W.I(0);
         }
 
         // ------------------------------------------------------------------ properties

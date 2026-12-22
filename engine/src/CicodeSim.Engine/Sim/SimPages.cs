@@ -71,6 +71,7 @@ namespace CicodeSim.Sim
             a.WantDrawing = WantDrawing;
             // page code the debugger stops holds the simulation there (ForegroundCanBreak)
             a.ForegroundStopped = _sim.WaitForegroundStop;
+            a.EvalSuspended = _sim.OnEvalSuspended;
             // a held page that starts in window 0 runs a waiting 'startup auto' (RuntimeStartup)
             a.Released += w => _sim.Boot.PageShown(w);
             Display.Host = this;

@@ -241,7 +241,8 @@ namespace CicodeSim.World
             o.Set("state", JsonValue.Of(w.Alarms.StateValue(a)));
             if (st != null && st.Transitions != 0)
             {
-                o.Set("onTime", Iso(w.Clock.FiletimeAt(st.OnTime)));
+                if (st.OnTime != null)
+                    o.Set("onTime", Iso(w.Clock.FiletimeAt(st.OnTime.Value)));
                 o.Set("time", Iso(w.Clock.FiletimeAt(st.Time)));
             }
             return o;

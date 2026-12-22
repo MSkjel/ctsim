@@ -425,7 +425,7 @@ namespace CicodeSim.Builtins
             double start = h.World?.Clock.StartUnix ?? 0;
             string T(double? sim, int fmt)
             {
-                if (st == null || st.Transitions == 0 || sim == null || sim.Value == 0 && fmt < 0)
+                if (st == null || st.Transitions == 0 || sim == null)
                     return "";
                 long unix = (long)Math.Floor(start + sim.Value);
                 return fmt < 0 ? C.Inv(unix) : Time.TimeToStr(h, null, unix, fmt, false);
@@ -964,6 +964,7 @@ namespace CicodeSim.Builtins
         // ------------------------------------------------------------------ named filters and edit sessions
         [Builtin(
             "AlarmFilterOpen",
+            Status = BuiltinStatus.Partial,
             Doc = "1069691",
             Effects = "creates a named filter (empty: matches every alarm)",
             Errors = "274 an empty name, mode 0 and no such filter, mode 1 and the filter exists, another mode (returned; guess on the code)",
@@ -981,6 +982,8 @@ namespace CicodeSim.Builtins
                 return W.I(Codes.InvalidArg);
             if (!exists)
                 d.NamedFilters[name] = "";
+            if (a.Count > 2 && A.Short(A.I(a.Get(2))) != 0)
+                h.NoteStub(t, "AlarmFilterOpen", a, W.I(0));
             return W.I(0);
         }
 

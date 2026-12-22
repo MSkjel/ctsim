@@ -46,7 +46,10 @@ namespace CicodeSim.Tests
                 Assert.Empty(SourceState.Changed(to));
 
                 // its time does not count, its text does; files that came and went
-                File.SetLastWriteTimeUtc(Path.Combine(to, "src", "ctsim", "Program.cs"), DateTime.UtcNow.AddDays(1));
+                File.SetLastWriteTimeUtc(
+                    Path.Combine(to, "src", "ctsim", "Program.cs"),
+                    DateTime.UtcNow.AddDays(1)
+                );
                 File.AppendAllText(Path.Combine(to, "src", "ctsim", "ServeCommand.cs"), "// changed\n");
                 File.WriteAllText(Path.Combine(to, "src", "CicodeSim.Engine", "New.cs"), "");
                 File.Delete(Path.Combine(to, "src", "CicodeSim.Engine", "EngineInfo.cs"));

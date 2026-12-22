@@ -248,6 +248,32 @@ namespace CicodeSim.Tests.Builtins
         }
 
         [Fact]
+        public void AnAlarmHasOnlyTheTimesOfWhatHappened()
+        {
+            var s = MakeData();
+            s.W.RunFor(5);
+            long rec = Call(s, "AlarmFirstTagRec", "ALM_PUMP", " ", " ").I;
+            string Times(params string[] fields)
+            {
+                var o = new List<string>();
+                foreach (string f in fields)
+                    o.Add(Call(s, "AlarmGetFieldRec", rec, f).S!);
+                return string.Join("|", o);
+            }
+            Assert.Equal("||", Times("OnTime", "OffTime", "AckTime"));
+            s.W.Tags.Set("Pump1_Run", 1);
+            s.W.RunFor(1);
+            Assert.NotEqual("", Times("OnTime"));
+            Assert.Equal("|||", Times("OffTime", "OffDate", "AckTime", "AckDate"));
+            s.W.Alarms.Acknowledge("ALM_PUMP");
+            Assert.NotEqual("", Times("AckTime"));
+            Assert.Equal("|", Times("OffTime", "OffDate"));
+            s.W.Tags.Set("Pump1_Run", 0);
+            s.W.RunFor(1);
+            Assert.NotEqual("", Times("OffTime"));
+        }
+
+        [Fact]
         public void FilterEditSessionsOnNamedFilters()
         {
             var s = MakeData();

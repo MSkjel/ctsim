@@ -103,5 +103,38 @@ namespace CicodeSim.Tests.Host
                 Assert.NotEqual(0, sim.Invoke(() => sim.World.Tags.SetLock("no_such_tag_here", true)));
             }
         }
+
+        [ProjectFact]
+        public void ARefusedWriteIsLoggedWhereItWasWritten()
+        {
+            using (var sim = SimTestUtil.Start(SimCorpus.ExampleSA))
+            {
+                // an I/O tag with a range of its own (the tag's server refuses the value, not its type)
+                string tag = sim.Invoke(() =>
+                {
+                    var t = sim.World.Tags.Tables()[0];
+                    for (int i = 0; ; i++)
+                    {
+                        var d = t.Definition(i);
+                        if (d.Type != Types.Digital && d.Type != Types.String && d.CheckRange().hi <= 1000)
+                            return d.Name;
+                    }
+                });
+                var logs = new List<LogEntry>();
+                sim.Log += e =>
+                {
+                    lock (logs)
+                        logs.Add(e);
+                };
+                Run(sim, "TagWrite(\"" + tag + "\", 5000)");
+                SimTestUtil.Until(sim, () =>
+                {
+                    lock (logs)
+                        return logs.Exists(e =>
+                            e.Text.Contains(tag + " = \"5000\" was refused: outside ") && e.Tag == tag
+                        );
+                });
+            }
+        }
     }
 }

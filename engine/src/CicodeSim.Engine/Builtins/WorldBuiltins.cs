@@ -13,10 +13,14 @@ namespace CicodeSim.Builtins
     public static class BuiltinStatus
     {
         public const string Implemented = "implemented";
+
+        /// <summary>Simulated but for a part its notes name; a call that uses that part counts as
+        /// not simulated (<see cref="SimHost.NoteStub"/>).</summary>
+        public const string Partial = "partial";
         public const string Stub = "stub";
         public const string Refused = "refused";
 
-        public static bool Known(string s) => s == Implemented || s == Stub || s == Refused;
+        public static bool Known(string s) => s == Implemented || s == Partial || s == Stub || s == Refused;
     }
 
     [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
@@ -25,7 +29,7 @@ namespace CicodeSim.Builtins
         /// <summary>The FUNC0 name.</summary>
         public string Name { get; }
 
-        /// <summary>BuiltinStatus.Implemented / Stub / Refused.</summary>
+        /// <summary>BuiltinStatus.Implemented / Partial / Stub / Refused.</summary>
         public string Status { get; set; } = BuiltinStatus.Implemented;
 
         /// <summary>Help topic ids.</summary>
@@ -349,8 +353,8 @@ namespace CicodeSim.Builtins
         /// the runtime uses its computer's; tests and sweeps pin one).</summary>
         public TimeZoneInfo? TimeZone;
 
-        /// <summary>The Windows [intl] settings the runtime reads at start (default: the
-        /// runtime's built-in defaults, TimeLocale.Binary).</summary>
+        /// <summary>The Windows [intl] settings the runtime reads at start (default:
+        /// TimeLocale.Default, the same on every computer; hosts pass TimeLocale.OfWindows()).</summary>
         public TimeLocale? Locale;
     }
 
@@ -421,7 +425,7 @@ namespace CicodeSim.Builtins
         {
             World = world;
             TimeZone = options?.TimeZone ?? TimeZoneInfo.Local;
-            Locale = options?.Locale ?? TimeLocale.Binary;
+            Locale = options?.Locale ?? TimeLocale.Default;
             // the trend history: the World's tag change log from now on
             if (world != null)
                 CicodeSim.World.TagHistory.Attach(world);
@@ -442,6 +446,65 @@ namespace CicodeSim.Builtins
             if (!_tables.TryGetValue(table, out var l))
                 _tables[table] = l = read();
             return l;
+        }
+
+        /// <summary>The device of the animation classes' hardware alarms (guess on the name).</summary>
+        internal const string AnimationDevice = "Animation";
+
+        /// <summary>The VM's error hooks: the OnEvent handlers and the hardware alarms (also those
+        /// of tag writes that failed after their statement).</summary>
+        internal void Attach(CicodeVm vm)
+        {
+            vm.ErrorHook = (task, code) =>
+                RunEvent(vm, ErrorEvent, CicodeSim.World.Display.TaskContext.Window(task)) != 0;
+            vm.HardwareAlarm = (code, page, desc) => RaiseHardware(vm, code, page, desc);
+            if (World != null)
+                World.Tags.WriteFailed = f => RaiseHardware(vm, f.Code, "", f.Name);
+        }
+
+        private const int ErrorEvent = 2,
+            HardwareEvent = 23;
+
+        /// <summary>Raise a hardware alarm: the World's alarm, and when it was not active yet the
+        /// OnEvent type 23 handler (the hardware category's own action is not run, as no
+        /// category's is) (decompiled: ErrUsrHwExLocal).</summary>
+        internal void RaiseHardware(CicodeVm vm, int code, string page, string desc, string device = "Cicode")
+        {
+            if (
+                World == null
+                || World.Alarms.RaiseHardware(code, Errors.Text(code), device, page, desc).Count > 1
+            )
+                return;
+            RunEvent(vm, HardwareEvent, 0);
+        }
+
+        /// <summary>The error events whose handler runs now: an error in it does not call it
+        /// again (the runtime recurses until it is out of threads).</summary>
+        private readonly HashSet<int> _inEvent = new HashSet<int>();
+
+        /// <summary>Run the handler of an error event as foreground code; its INT result, 0
+        /// without a handler.</summary>
+        private long RunEvent(CicodeVm vm, int type, int window)
+        {
+            long hnd = EventHandler(type);
+            var fn = hnd < 0 ? null : Builtins.Events.ByHandle(vm, hnd);
+            if (fn == null || !_inEvent.Add(type))
+                return 0;
+            try
+            {
+                var x = vm.TaskForCall(fn, Array.Empty<Value>(), true, null, fn.Name);
+                CicodeSim.World.Display.TaskContext.Set(x, window, -1);
+                try
+                {
+                    vm.Run(x, 64);
+                }
+                catch (InvalidOperationException) { } // it waits: foreground code cannot
+                return x.State == TaskState.Stop && x.Result != null ? A.I(x.Result.Value) : 0;
+            }
+            finally
+            {
+                _inEvent.Remove(type);
+            }
         }
 
         internal void Note(CicodeTask t, string text)

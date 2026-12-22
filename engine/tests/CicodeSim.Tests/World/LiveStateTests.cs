@@ -94,7 +94,7 @@ namespace CicodeSim.Tests.World
                     Spec("{\"on\": 1, \"ack\": 0, \"onTime\": \"2026-10-01T07:59:00Z\", \"time\": 2}")
                 )
             );
-            Assert.Equal(-60.0, St("ALM_PUMP").OnTime, 6);
+            Assert.Equal(-60.0, St("ALM_PUMP").OnTime!.Value, 6);
             Assert.Equal(2.0, St("ALM_PUMP").Time, 6);
             // OnTime as Unix seconds (the start is 2026-10-01T08:00:00Z)
             Assert.Equal(1790841540L, a.PropertyValue(def, "ontime").I);

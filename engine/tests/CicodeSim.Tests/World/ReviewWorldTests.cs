@@ -110,9 +110,9 @@ namespace CicodeSim.Tests.World
             // written to a REAL tag stores, quality]. Integers and qualities take ASCII digits
             // with blanks around them (no underscores, no other scripts); the tag conversion keeps
             // its settled rule (digits of any script, Unicode white space, a separator
-            // U+001C..U+001F before the number = 433), frozen in the world-operation golden data
+            // U+001C..U+001F before the number = 434), frozen in the world-operation golden data
             var w = MakeWorld(_tmp.Path);
-            var task = Task();
+            var speed = w.Tags.ResolveRef(Ref("Motor_Speed"));
             int n = 0;
             foreach (string line in File.ReadAllLines(Path.Combine(DataDir(), "text_number_cases.txt")))
             {
@@ -127,11 +127,17 @@ namespace CicodeSim.Tests.World
                     label = CitectText.Quote(s);
                 Assert.True(c.Items[1].Str == Int(s, 10), label);
                 Assert.True(c.Items[2].Str == Int(s, 16), label);
-                // through a REAL tag: 433, or the number stored as the tag's 4-byte float
-                int err = w.Tags.Write(Ref("Motor_Speed"), Str(s), task);
+                // through a REAL tag: 434, or the number stored as the tag's 4-byte float
+                int err = w.Tags.WriteResolved(
+                    speed,
+                    TagDb.WVal.Of(Str(s)),
+                    TaskFlags.WriteLocal,
+                    null,
+                    "test"
+                );
                 string want = c.Items[3].Str;
                 if (want == "error")
-                    Assert.True(err == TagDb.ErrTypeMismatch, label);
+                    Assert.True(err == TagDb.ErrInvalidConversion, label);
                 else
                 {
                     Assert.True(err == 0, label);

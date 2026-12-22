@@ -268,10 +268,13 @@ namespace CicodeSim.World
         public bool Disabled;
         public int State; // .State enumeration (without the mask bits)
         public string? Sub;
-        public double OnTime,
+
+        /// <summary>Simulated seconds of the last ON, OFF and acknowledge (null: not yet; before 0
+        /// when set so), and of the last change of state (when there are <see cref="Transitions"/>).</summary>
+        public double? OnTime,
             OffTime,
-            AckTime,
-            Time; // simulated seconds
+            AckTime;
+        public double Time;
         public Dictionary<string, double> Pending = new Dictionary<string, double>(StringComparer.Ordinal);
         public double? Value;
         public double? LastValue;
@@ -318,16 +321,20 @@ namespace CicodeSim.World
         public long Code;
         public string Desc;
         public string Name;
+
+        /// <summary>{ErrPage}: the built-in the error came from.</summary>
         public string Page;
+
+        /// <summary>{ErrDesc}: the function the error came from, or the tag of a failed write.</summary>
+        public string ErrDesc = "";
         public int Count = 1;
         public AlarmState St = new AlarmState();
 
-        public HardwareAlarm(long code, string desc, string name = "Cicode", string page = "")
+        public HardwareAlarm(long code, string desc, string name = "Cicode")
         {
             Code = code;
             Desc = desc;
             Name = name;
-            Page = page;
         }
     }
 

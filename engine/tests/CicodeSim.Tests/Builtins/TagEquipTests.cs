@@ -71,8 +71,8 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(75.0, s.W.Tags.Get("Tank1_Level").D);
             Assert.Single(r.Changes);
             r = s.Call("high");
-            Assert.Equal(Codes.OutOfRange, I(r.Task.Result!.Value)); // ScaleCheck: 257, nothing written
-            Assert.Equal(Codes.OutOfRange, r.Task.Error);
+            Assert.Equal(0, I(r.Task.Result!.Value)); // ScaleCheck: nothing written, a later hardware alarm
+            Assert.Equal(0, r.Task.Error);
             Assert.Equal(75.0, s.W.Tags.Get("Tank1_Level").D);
             Assert.Equal(Codes.TagNotFound, I(s.Result("none")));
             r = s.Call("sync");
@@ -81,7 +81,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(12.5, s.W.Tags.Get("Motor_Speed").D);
             Assert.Equal(0, I(s.Result("arr")));
             Assert.Equal(9.0, s.W.Tags.Get("Arr_Real", index: 3).D);
-            Assert.Equal(Errors.TypeMismatch, I(s.Result("bad")));
+            Assert.Equal(434, I(s.Result("bad")));
             Assert.Equal(Codes.FgBlock, s.Foreground("sync").Error);
         }
 

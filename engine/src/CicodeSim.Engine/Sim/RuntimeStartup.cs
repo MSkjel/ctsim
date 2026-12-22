@@ -58,7 +58,12 @@ namespace CicodeSim.Sim
             // there would skip simulated time for nothing
             if (s == "running" || s == "waiting")
             {
-                double want = s == "running" ? FastFactor : 1.0;
+                // (code that calculates needs real time: a fast clock would only use up its cap)
+                bool waits =
+                    s == "running"
+                    && !Watched()
+                        .Exists(t => !t.Done && t.State == CicodeSim.Vm.TaskState.Ready && !t.Poller);
+                double want = waits ? FastFactor : 1.0;
                 if (_sim.World.Clock.Boost != want)
                     _sim.World.Clock.SetBoost(want);
                 return;

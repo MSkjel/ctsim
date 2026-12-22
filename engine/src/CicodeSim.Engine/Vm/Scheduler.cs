@@ -67,10 +67,7 @@ namespace CicodeSim.Vm
 
         private void Unpark()
         {
-            if (
-                _parked.Count == 0
-                || (Vm.Clock.NowFiletime() == _parkedAt && Vm.Effects == _parkedEffects)
-            )
+            if (_parked.Count == 0 || (Vm.Clock.NowFiletime() == _parkedAt && Vm.Effects == _parkedEffects))
                 return;
             foreach (var t in _parked)
                 _queue.AddLast(t);

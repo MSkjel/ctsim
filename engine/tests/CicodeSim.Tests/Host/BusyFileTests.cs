@@ -185,7 +185,10 @@ namespace CicodeSim.Tests.Host
                 Assert.False(Check(sim, "Fnew()")["ok"].Bool);
                 var program = sim.Invoke(() => sim.Library);
                 WriteDbf(tags, Variable, new[] { Var("Old_Tag", "INT"), Var("New_Tag", "INT") });
-                File.WriteAllText(Path.Combine(_dir, "c.ci"), "INT FUNCTION Fnew()\r\n\tRETURN 3;\r\nEND\r\n");
+                File.WriteAllText(
+                    Path.Combine(_dir, "c.ci"),
+                    "INT FUNCTION Fnew()\r\n\tRETURN 3;\r\nEND\r\n"
+                );
                 SimTestUtil.Until(sim, () => sim.CheckField("Fnew()", "expression", "")["ok"].Bool, 5000);
                 Assert.Empty(Check(sim, "New_Tag")["warnings"].Items);
                 Assert.Empty(Check(sim, "TagRead(\"New_Tag\")")["warnings"].Items);
@@ -206,7 +209,7 @@ namespace CicodeSim.Tests.Host
         [ProjectFact]
         public void AVeryLongExpressionIsChecked()
         {
-            string sum = "1" + string.Concat(Enumerable.Repeat("+1", 30000));
+            string sum = "1" + string.Concat(Enumerable.Repeat("+1", 300000));
             File.WriteAllText(
                 Path.Combine(_dir, "long.ci"),
                 "INT FUNCTION Flong()\r\n\tRETURN " + sum + ";\r\nEND\r\n"

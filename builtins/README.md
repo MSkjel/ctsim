@@ -17,12 +17,13 @@ FUNC0 names (case as in FUNC0; lookup is case-insensitive).
 ```
 
 - `status`: `implemented` (behaviour pinned by its `cases`, or by `doc` notes until a case
-  exists), `stub` (returns `returns`, sets `error` as the hardware error when given, and
-  is reported as not simulated), `refused` (raises `error`).
+  exists), `partial` (as `implemented`, but for a part its `notes` name: a call that uses that
+  part is reported as not simulated), `stub` (returns `returns`, sets `error` as the hardware
+  error when given, and is reported as not simulated), `refused` (raises `error`).
 - `returns`: a JSON value: a number, `""` for a STRING stub, `null` for a NULL VARIANT. A stub
   whose result depends on its arguments or state has no `returns`, its rule is in `notes`.
-  The engine counts every stub call in the VM's not-simulated table (the server's
-  `notSimulated` event) and writes a `stub` trace event.
+  The engine counts every stub call, and every such call of a partial built-in, in the VM's
+  not-simulated table (the server's `notSimulated` event) and writes a `stub` trace event.
 - `effects`: optional list of world changes in words (`"writes the tag named by arg 1"`).
 - `blocking`: true when the function can block (not allowed in foreground Cicode).
 - `traced`: true when calls go to the trace even in normal mode.

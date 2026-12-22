@@ -99,7 +99,7 @@ namespace CicodeSim.Tests.World
             Assert.Equal(434, t.Write(Ref("Count_Long"), Real(double.PositiveInfinity), nc));
             Assert.Equal(434, t.Write(Ref("Pump1_Run"), Real(double.NaN), nc));
             Assert.Equal(257, t.Write(Ref("Count_Long"), Real(double.PositiveInfinity), Task()));
-            Assert.Equal(274, t.Write(Ref("Tank1_Temp", element: "overridemode"), Real(double.NaN), Task()));
+            Assert.Equal(257, t.Write(Ref("Tank1_Temp", element: "overridemode"), Real(double.NaN), Task()));
             Assert.Equal(0, t.Write(Ref("Motor_Speed"), Real(double.PositiveInfinity), nc));
             Assert.Equal(TagTypes.Float32Max, t.Get("Motor_Speed").D);
         }
@@ -113,7 +113,7 @@ namespace CicodeSim.Tests.World
             Assert.Equal(0, t.Write(Ref("Count_Long"), Str(""), Task()));
             Assert.Equal(0L, t.Get("Count_Long").I);
             Assert.Equal(0, t.Write(Ref("Count_Long"), Str("  "), Task()));
-            Assert.Equal(433, t.Write(Ref("Count_Long"), Str("x"), Task()));
+            Assert.Equal(434, t.Write(Ref("Count_Long"), Str("x"), Task()));
         }
 
         private WorldT WorldWithLocalReal()

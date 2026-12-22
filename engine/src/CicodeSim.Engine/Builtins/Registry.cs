@@ -11,7 +11,7 @@ namespace CicodeSim.Builtins
     public delegate Value BuiltinImpl(CicodeTask task, ArgList args);
 
     /// <summary>The simulator's built-in functions, registered by name and called by FUNC0 index.</summary>
-    public sealed class Registry : IBuiltins
+    public sealed class Registry : IBuiltins, IVmHost
     {
         private static readonly object Lock = new object();
         private static Dictionary<string, (BuiltinImpl Fn, string Source)>? _impls;
@@ -116,6 +116,8 @@ namespace CicodeSim.Builtins
         }
 
         public string Name(int index) => Table.Name(index);
+
+        void IVmHost.Attach(CicodeVm vm) => WorldBuiltins.HostOf(this)?.Attach(vm);
 
         /// <summary>Where a built-in's behaviour comes from (fact tag).</summary>
         public static string Source(string name)

@@ -140,6 +140,13 @@ namespace CicodeSim.Compiler.Semantics
 
         private void ErrAt(int code, int pos, string ctx = "", int seq = -1)
         {
+            if (_mute)
+            {
+                _muted |= new Diagnostic(code).IsError;
+                return;
+            }
+            if (_labelPos >= 0)
+                (pos, seq) = (_labelPos, -1);
             // the compiler never reports one code twice at the same token
             if (0 <= _stop && _stop < pos)
                 return; // after the file's first file-scope E2031
@@ -235,8 +242,8 @@ namespace CicodeSim.Compiler.Semantics
                     // IFDEF(tag, a, b) is compiled as the text it picks: a call there leaves no value
                     // (Example EquipObject buttons), anything else W1021 ('IFDEF(1, 1,
                     // 1);', builtins_editor g ok_13). The picked text itself is not checked here.
-                    Expression(es.Expr, true);
-                    if (!_fileBad && !IsCallText(IfdefPick(intr)))
+                    intr.Ty = ResolveLabel(intr, true);
+                    if (!_fileBad && !IsCallText(_unit.LabelText(intr, _f.Name, out _)))
                         ErrAt(1021, es.EndPos);
                     return;
                 }
@@ -316,26 +323,64 @@ namespace CicodeSim.Compiler.Semantics
             return e is Call;
         }
 
-        /// <summary>The argument text an IFDEF-type intrinsic compiles as: sTrue
-        /// when the tag (sTag, quotes allowed) is defined, an empty sTrue = the tag itself, else
-        /// sFalse. The alarm variants test the alarm tables (any of them here, not one per variant).</summary>
-        internal string IfdefPick(Intrinsic e)
+        // what a compiler label stands for has no place of its own in the source: its messages come
+        // at the label, those of an IFDEF branch are only noted (the compiler's are not modelled)
+        private int _labelPos = -1;
+        private bool _mute,
+            _muted;
+
+        /// <summary>Reads a compiler label's text where it is used, so it sees the function's own
+        /// variables; its type (ANY for an IFDEF branch).</summary>
+        private int ResolveLabel(Intrinsic it, bool statement)
         {
-            var args = new List<string>(e.Args) { "", "", "" };
-            string tag = CitectText.Trim(args[0]);
-            if (tag.Length >= 2 && tag[0] == '"' && tag[tag.Length - 1] == '"')
-                tag = tag.Substring(1, tag.Length - 2);
-            bool defined;
-            if (e.Code == 9)
-                defined = tag.Length > 0 && _unit.TagDefined(tag).defined;
-            else
-                defined = tag.Length > 0 && _unit.Tags.ContainsKey("!" + Lexer.NameKey(tag));
-            if (defined)
+            bool pick = CompileUnit.IfdefCodes.Contains(it.Code);
+            string text = _unit.LabelText(it, _f.Name, out int error);
+            it.Value = null;
+            it.Body = null;
+            if (error != 0)
             {
-                string t = CitectText.Trim(args[1]);
-                return t.Length > 0 ? t : tag;
+                ErrAt(error, it.Pos, it.Label);
+                return ANY;
             }
-            return CitectText.Trim(args[2]);
+            var (at, mute, muted) = (_labelPos, _mute, _muted);
+            _labelPos = at >= 0 ? at : it.Pos;
+            _mute |= pick;
+            _muted = false;
+            var known = new List<string>(_unit.GlobalOrder);
+            if (_scope != null)
+                known.AddRange(_scope.Vars.Keys);
+            known.AddRange(_modVisible.Keys);
+            var p = new Parser(
+                Lexer.Tokenize(text, _unit.Labels, "", "page", _f.Project.Name, _unit.TagStartDigit),
+                "",
+                _f.Project.Name,
+                "page",
+                known
+            )
+            {
+                Callbacks = _unit.CallbackArgs(),
+            };
+            int type = ANY;
+            var body = statement ? p.ParseCommandField() : null;
+            var value = statement ? null : p.ParseExpressionField();
+            foreach (var d in p.Diags)
+                if (d.IsError)
+                    error = error == 0 ? d.Code : error;
+            if (!statement && value == null && error == 0)
+                error = 2041;
+            if (error != 0)
+                ErrAt(error, it.Pos, it.Label);
+            else if (body != null)
+                Block(body);
+            else
+                type = Expression(value!);
+            if (error == 0 && !_muted)
+            {
+                it.Value = value;
+                it.Body = body;
+            }
+            (_labelPos, _mute, _muted) = (at, mute, muted || _muted);
+            return pick ? ANY : type;
         }
 
         /// <summary>The text (an IFDEF branch) read as statements leaves no value: calls,
@@ -551,23 +596,7 @@ namespace CicodeSim.Compiler.Semantics
                 case CiVBA _:
                     return ANY; // page-field operands whose value comes at run time
                 case Intrinsic it:
-                    switch (it.Code)
-                    {
-                        case 0:
-                        case 1:
-                        case 2:
-                        case 4:
-                        case 6:
-                        case 8:
-                        case 11:
-                        case 15:
-                            return STRING;
-                        case 3:
-                        case 5:
-                        case 16:
-                            return INT;
-                    }
-                    return ANY;
+                    return ResolveLabel(it, false);
             }
             return ANY;
         }

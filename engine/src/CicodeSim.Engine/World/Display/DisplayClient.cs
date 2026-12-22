@@ -876,6 +876,7 @@ namespace CicodeSim.World.Display
         {
             if (w.Page == null)
                 return;
+            w.Page.Tasks.End("page closed");
             _d.OnPageClosing(w, w.Page);
             // the page's trend objects and alarm lists go with it, as the animator's close does
             // (a world-run's AlarmDsp / TrnNew on a headless page made them)
@@ -923,6 +924,7 @@ namespace CicodeSim.World.Display
                 if (c.Open && c.Parent == window && c.Number != window)
                     FreeWindow(c.Number);
             Close(w);
+            w.Tasks.End("window freed");
             w.Open = window == 0 && _d.OpenCount() == 1;
             w.Parent = -1;
             w.Mode = 0;

@@ -107,8 +107,7 @@ namespace CicodeSim.Builtins
             {
                 var hist = TagHistory.Attach(w);
                 if (
-                    !hist.TryValueAt(tag, t, out v, out q)
-                    && !(filled && hist.TryEarliest(tag, out v, out q))
+                    !hist.TryValueAt(tag, t, out v, out q) && !(filled && hist.TryEarliest(tag, out v, out q))
                 )
                     return null;
             }
@@ -1559,9 +1558,10 @@ namespace CicodeSim.Builtins
 
         [Builtin(
             "TrnSetEvent",
+            Status = BuiltinStatus.Partial,
             Doc = "1193869",
             Errors = "274 no window, an AN outside -2..31999, a pen outside -1..8 or a negative event (raised and returned); 300 no trend at the AN (raised, returned)",
-            Notes = "Event trends are not simulated: the trend is found and nothing changes; 0."
+            Notes = "The arguments are checked and the trend is found; moving an event pen is not simulated: 0."
         )]
         private static Value TrnSetEvent(SimHost h, CicodeTask t, ArgList a)
         {
@@ -1579,6 +1579,7 @@ namespace CicodeSim.Builtins
                 W.Raise(t, err);
                 return W.I(err);
             }
+            h.NoteStub(t, "TrnSetEvent", a, W.I(0));
             return W.I(0);
         }
 

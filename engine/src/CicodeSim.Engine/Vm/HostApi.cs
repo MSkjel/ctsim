@@ -86,8 +86,20 @@ namespace CicodeSim.Vm
     /// task.Pause to stop a background task there.</summary>
     public delegate void LineHook(CicodeTask task, int line);
 
-    /// <summary>Called on every raised hardware error; true = handled (the task does not halt).</summary>
+    /// <summary>Called on every raised error (the OnEvent type 2 handler); true = handled: no
+    /// hardware alarm and the task does not halt.</summary>
     public delegate bool ErrorHook(CicodeTask task, int code);
+
+    /// <summary>A hardware alarm of the Cicode device: the code, its page (the built-in it came
+    /// from) and description (the function, or the tag of a failed write).</summary>
+    public delegate void HardwareAlarmHook(int code, string page, string desc);
+
+    /// <summary>Optional, on the VM's built-ins: the process they belong to takes the VM's error
+    /// hooks.</summary>
+    public interface IVmHost
+    {
+        void Attach(CicodeVm vm);
+    }
 
     /// <summary>Called after a raised hardware error once the VM decided: halting = the task
     /// halts now (state Halt), suppressed = the task's ErrSet level is above 0 (the runtime

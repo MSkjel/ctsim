@@ -57,6 +57,29 @@ namespace CicodeSim.Tests.Page
         }
 
         [CorpusFact]
+        public void ATrendTableStartsTheSamplingOfAnExpressionTrend()
+        {
+            if (!File.Exists(Path.Combine(Ex, "_TREND.RDB")))
+                return;
+            var a = Animator.ForProject(Ex);
+            const string trend = "FIC_100"; // CPU_Usage + Rand(5), ten samples a second
+            a.World.Tags.Set("CPU_Usage", 40.0);
+            a.RunFor(2);
+            double Newest()
+            {
+                var cell = new CicodeSim.Values.ValueRef(CicodeSim.Values.Value.Real(-1));
+                var of = CicodeSim.Values.Value.Variant(cell);
+                Assert.Equal(1, PageObjectTests.Call(a, "TrnGetTable", trend, 0, 1, 1, of, 1, 0, "").v.I);
+                return cell.Value.D;
+            }
+            Assert.False(TrendTags.Of(a.World).IsSampled(trend));
+            Newest(); // starts the sampling
+            Assert.True(TrendTags.Of(a.World).IsSampled(trend));
+            a.RunFor(3);
+            Assert.InRange(Newest(), 40.0, 45.0);
+        }
+
+        [CorpusFact]
         public void SpcChartsShowTheirPens()
         {
             if (!File.Exists(Path.Combine(Ex, "_LIBRARY.RDB")))

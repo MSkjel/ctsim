@@ -102,7 +102,8 @@ namespace CicodeSim.Tests.World
         public void StoreHonoursTheTasksScaleCheck()
         {
             // the VM task's ScaleCheck reaches TagDb's write: Tank1_Temp is 0..150, so 200 is
-            // refused (257, the expression error) until CodeSetMode(1, 0) turns the check off
+            // refused (257, a hardware alarm once the write comes back) until CodeSetMode(1, 0)
+            // turns the check off
             var (w, run) = Synthetic(pb =>
             {
                 pb.Function("Hot").ConstReal(200.0).Store("Tank1_Temp").Ret().End();
@@ -119,13 +120,17 @@ namespace CicodeSim.Tests.World
             w.Tags.Set("Tank1_Temp", 75.0);
             var r = run.Call("Hot");
             Assert.Equal("stop", r.Outcome);
-            Assert.Equal(TagDb.ErrOutOfRange, r.Task.ExprError);
+            Assert.Equal(0, r.Task.ExprError);
             Assert.Equal(75.0, w.Tags.Get("Tank1_Temp").D);
             Assert.Empty(r.Changes);
+            w.Clock.Advance(1);
+            Assert.Equal(TagDb.ErrOutOfRange, Assert.Single(w.Alarms.HardwareAlarms).Code);
             r = run.Call("HotUnchecked");
             Assert.Equal("stop", r.Outcome);
             Assert.Equal(0, r.Task.ExprError);
             Assert.Equal(200.0, w.Tags.Get("Tank1_Temp").D);
+            w.Clock.Advance(1);
+            Assert.Single(w.Alarms.HardwareAlarms);
         }
 
         [Fact]

@@ -193,6 +193,41 @@ namespace CicodeSim.World
             return true;
         }
 
+        /// <summary>The first time after <paramref name="t"/> the known value of the tag may
+        /// differ, null when it does not change any more.</summary>
+        public double? NextChange(string name, double t)
+        {
+            string k = Key(name);
+            double? next = _before.TryGetValue(k, out var b) && b.Since > t ? b.Since : (double?)null;
+            if (_log.TryGetValue(k, out var l) && l.Count > 0)
+            {
+                int at = LastAt(l, t) + 1;
+                if (at < l.Count && (next == null || l[at].T < next))
+                    next = l[at].T;
+            }
+            return next;
+        }
+
+        /// <summary>The index of the last entry at or before <paramref name="t"/>, -1 when none.</summary>
+        internal static int LastAt(List<(double T, double V, ulong Q)> l, double t)
+        {
+            int lo = 0,
+                hi = l.Count - 1,
+                at = -1;
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (l[mid].T <= t)
+                {
+                    at = mid;
+                    lo = mid + 1;
+                }
+                else
+                    hi = mid - 1;
+            }
+            return at;
+        }
+
         /// <summary>The tag's value at simulated time <paramref name="t"/> (the last change at or
         /// before it); false when it is not known. A tag not watched yet is watched from now on
         /// (its value since its last change is then known).</summary>
@@ -207,21 +242,7 @@ namespace CicodeSim.World
                 Watch(name);
             if (_log.TryGetValue(k, out var l) && l.Count > 0)
             {
-                // the last change at or before t
-                int lo = 0,
-                    hi = l.Count - 1,
-                    at = -1;
-                while (lo <= hi)
-                {
-                    int mid = (lo + hi) >> 1;
-                    if (l[mid].T <= t)
-                    {
-                        at = mid;
-                        lo = mid + 1;
-                    }
-                    else
-                        hi = mid - 1;
-                }
+                int at = LastAt(l, t);
                 if (at >= 0)
                 {
                     value = l[at].V;

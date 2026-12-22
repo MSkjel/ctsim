@@ -385,7 +385,8 @@ namespace CicodeSim.Compiler.Codegen
                 where + " " + field,
                 notes,
                 project,
-                section + field + (row + 1).ToString(CultureInfo.InvariantCulture)
+                section + field + (row + 1).ToString(CultureInfo.InvariantCulture),
+                section
             );
             return bytes == null ? 0xFFFFFFFFL : Append(code, bytes);
         }
@@ -400,7 +401,8 @@ namespace CicodeSim.Compiler.Codegen
             string where,
             List<string>? notes,
             string project,
-            string vbaName
+            string vbaName,
+            string table
         )
         {
             try
@@ -410,7 +412,8 @@ namespace CicodeSim.Compiler.Codegen
                     res = unit.CompileField(
                         text,
                         kind == PageFieldKind.Command ? "command" : "expression",
-                        project
+                        project,
+                        table
                     );
                 if (res.Errors.Count > 0)
                 {
@@ -479,7 +482,8 @@ namespace CicodeSim.Compiler.Codegen
                 where + " " + field,
                 notes,
                 project,
-                section + field + (row + 1).ToString(CultureInfo.InvariantCulture)
+                section + field + (row + 1).ToString(CultureInfo.InvariantCulture),
+                section
             );
             if (read == null)
                 return b;

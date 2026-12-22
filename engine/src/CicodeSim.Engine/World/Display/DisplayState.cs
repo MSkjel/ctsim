@@ -52,9 +52,34 @@ namespace CicodeSim.World.Display
         }
     }
 
+    /// <summary>The tasks that end with a page or a window: the page's own (entry, ready,
+    /// activation, page commands) and those of TaskNew with mode 1 (the page) or 2 (the window).</summary>
+    public sealed class BoundTasks
+    {
+        private readonly List<CicodeTask> _tasks = new List<CicodeTask>();
+
+        public void Add(CicodeTask t)
+        {
+            _tasks.RemoveAll(x => x.Done); // (a page may start any number while it shows)
+            _tasks.Add(t);
+        }
+
+        /// <summary>Halt the tasks still alive. The one that is running (it changed the page or
+        /// freed the window) finishes that call first.</summary>
+        public void End(string reason)
+        {
+            foreach (var t in _tasks)
+                if (!t.Done)
+                    t.Vm.Halt(t, reason);
+            _tasks.Clear();
+        }
+    }
+
     /// <summary>A page shown in a window.</summary>
     public sealed partial class PageInstance
     {
+        /// <summary>The tasks that end when the page changes.</summary>
+        public readonly BoundTasks Tasks = new BoundTasks();
         public string Name = "";
         public PageRecord Record;
         public int Width,
@@ -165,6 +190,9 @@ namespace CicodeSim.World.Display
         /// <summary>Slot state: false free, true open.</summary>
         public bool Open;
         public PageInstance? Page;
+
+        /// <summary>The tasks that end when the window is freed.</summary>
+        public readonly BoundTasks Tasks = new BoundTasks();
         public int Parent = -1,
             FirstChild = -1,
             NextChild = -1;

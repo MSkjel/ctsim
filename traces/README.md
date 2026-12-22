@@ -15,7 +15,7 @@ Events (`t` = simulated seconds, `task` = task id or null for foreground):
 |---|---|
 | `tagWrite` | `tag`, `value`, `by` (`cicode` / `user` / `scenario`) |
 | `call` | `fn`, `args` (only for functions marked traced in behaviour.json, or all in verbose mode) |
-| `stub` | `fn`, `args`, `returned` (a built-in that is not simulated was called) |
+| `stub` | `fn`, `args`, `returned` (a built-in, or a part of one, that is not simulated was called) |
 | `error` | `code`, `message`, `fn`, `file`, `line` (a Cicode hardware error) |
 | `taskStart` / `taskEnd` | `fn`, `reason` (`returned`, `halted`, `killed`) |
 | `window` | `op` (`new`, `free`, `select`), `window`, `page` |

@@ -56,7 +56,7 @@ namespace CicodeSim.Host
             string? id = CliArgs.TakeOption(args, "--id");
             string? discovery = CliArgs.TakeOption(args, "--discovery");
             bool log = TakeFlag(args, "--log");
-            var o = new SimulationOptions();
+            var o = new SimulationOptions { Locale = CicodeSim.Builtins.TimeLocale.OfWindows() };
             o.SimulateUndefined = TakeFlag(args, "--simulate-undefined");
             string? dllMode = CliArgs.TakeOption(args, "--dll"),
                 sqlMode = CliArgs.TakeOption(args, "--sql");

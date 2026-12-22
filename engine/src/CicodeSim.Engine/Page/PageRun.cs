@@ -32,8 +32,6 @@ namespace CicodeSim.Page
             new Dictionary<int, List<TouchCommand>>();
         public readonly List<KeyCommand> Keys = new List<KeyCommand>();
 
-        /// <summary>Page-bound tasks (mode bit 1: killed when the page changes).</summary>
-        public readonly List<CicodeTask> Tasks = new List<CicodeTask>();
         public CicodeTask? EntryTask,
             ReadyTask;
         public long Scans;
@@ -412,6 +410,18 @@ namespace CicodeSim.Page
         }
 
         // ================================================================== evaluation
+        /// <summary>The 285 stops in a row after which page code is not evaluated any more
+        /// (simulator only: each costs the scan its whole time, [Code]TimeSlicePage).</summary>
+        internal const int MaxTooLong = 3;
+
+        /// <summary>Page code error 285 stopped at its last run: how often in a row, and the
+        /// result it gave.</summary>
+        private readonly Dictionary<(byte[] Code, int An), (int Count, EvalResult Last)> _tooLong =
+            new Dictionary<(byte[], int), (int, EvalResult)>();
+
+        /// <summary>The library <see cref="_tooLong"/> counts for: changed code runs again.</summary>
+        private CicodeSim.Compiled.Program? _tooLongIn;
+
         /// <summary>Run an expression block in the foreground for this window and AN:
         /// type 2 REAL, 4 INT, 7 STRING; the value zeroed unless the code ends with
         /// one; the error = the task's expression error, 257 dropped unless RangeCheck.</summary>
@@ -429,6 +439,16 @@ namespace CicodeSim.Page
                 NotSimulated = "",
                 Quality = Values.Quality.Good,
             };
+            if (_tooLong.Count > 0)
+            {
+                if (_tooLongIn != Animator.Vm.Library)
+                    _tooLong.Clear();
+                else if (_tooLong.TryGetValue((code, an), out var stopped) && stopped.Count >= MaxTooLong)
+                {
+                    Animator.Count(cls, stopped.Last);
+                    return stopped.Last;
+                }
+            }
             var timed = Animator.EvalTimed;
             long t0 = timed != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             var t = Animator.RunForeground(code, program ?? Compiled.Program, Window.Number, an, cls);
@@ -478,6 +498,16 @@ namespace CicodeSim.Page
             if ((r.Flags & (Indication.Bad | Indication.Uncertain)) != 0)
                 r.Flags |= Indication.Error;
             Animator.Count(cls, r);
+            if (r.HaltCode == Errors.FgTooLong)
+            {
+                _tooLongIn = Animator.Vm.Library;
+                int count = (_tooLong.TryGetValue((code, an), out var before) ? before.Count : 0) + 1;
+                _tooLong[(code, an)] = (count, r);
+                if (count == MaxTooLong)
+                    Animator.NoteSuspended(cls, an, t);
+            }
+            else if (_tooLong.Count > 0)
+                _tooLong.Remove((code, an));
             return r;
         }
 
@@ -852,7 +882,7 @@ namespace CicodeSim.Page
         }
 
         /// <summary>An array index outside the array (the object's error handler
-        /// with 274, 0x112): a hardware alarm (doc: 1175480 'with a hardware alarm'), logged, not
+        /// with 274, 0x112): a hardware alarm (doc: 1175480 'with a hardware alarm'), not
         /// an indication on the object (guess).</summary>
         private void ArrayError(AnimObject o)
         {
@@ -1223,7 +1253,9 @@ namespace CicodeSim.Page
                         double from =
                             seconds != null
                                 ? w.Clock.Now() - seconds.Value
-                                : w.Clock.TOfFiletime((ulong)TrendData.SampleTime(w, d, p, Math.Max(1, d.Samples)));
+                                : w.Clock.TOfFiletime(
+                                    (ulong)TrendData.SampleTime(w, d, p, Math.Max(1, d.Samples))
+                                );
                         tt.Fill((tt.Find(p.Tag) ?? tt.SpcTrend(p.Tag))?.Name ?? p.Tag, from);
                         long after = Known(TrendData.Samples(w, d, p));
                         filled = after - before;
@@ -1264,9 +1296,7 @@ namespace CicodeSim.Page
             string call = World.TrendTags.CallIn(r.Expr);
             if (call.Length > 0)
                 return "its expression calls " + call + ": what that gave earlier is not known";
-            return Animator.Sampler.CanSample(r)
-                ? ""
-                : "its expression is not compiled: compile the project";
+            return Animator.Sampler.CanSample(r) ? "" : "its expression is not compiled: compile the project";
         }
 
         /// <summary>A trend object's state: period and span in seconds, the samples, mode,

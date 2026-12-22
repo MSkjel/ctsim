@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using CicodeSim.Values;
 using CicodeSim.Vm;
@@ -13,7 +14,7 @@ namespace CicodeSim.Builtins
         public string DateSep = "/";
 
         /// <summary>sShortDate: d / m / y pattern (m = month, case-insensitive).</summary>
-        public string ShortDate = "dd-mm-yy";
+        public string ShortDate = "dd/mm/yy";
         public string LongDate = "dddd, d mmmm yyyy";
 
         /// <summary>iDate: 0 MDY, 1 DMY, 2 YMD.</summary>
@@ -66,8 +67,53 @@ namespace CicodeSim.Builtins
             "Saturday",
         };
 
-        /// <summary>the runtime's defaults: ':' '/' 'dd-mm-yy' 'dddd, d mmmm yyyy', DMY, 12-hour, AM / PM.</summary>
-        public static TimeLocale Binary => new TimeLocale();
+        /// <summary>The same on every computer: ':' '/' 'dd/mm/yy' 'dddd, d mmmm yyyy', DMY, 12-hour,
+        /// AM / PM (what the runtime falls back on, its short date but with the '/' it reads dates
+        /// by). Tests and sweeps use it.</summary>
+        public static TimeLocale Default => new TimeLocale();
+
+        [DllImport("kernel32", CharSet = CharSet.Unicode, EntryPoint = "GetProfileStringW")]
+        private static extern int GetProfileString(
+            string app,
+            string key,
+            string def,
+            StringBuilder to,
+            int size
+        );
+
+        /// <summary>This computer's settings (Windows, Region), read as the runtime reads them at
+        /// its start; the defaults where Windows has none. For hosts.</summary>
+        public static TimeLocale OfWindows()
+        {
+            var d = Default;
+            string Get(string key, string def, int max)
+            {
+                var sb = new StringBuilder(0x100);
+                GetProfileString("intl", key, def, sb, sb.Capacity);
+                return sb.Length > max ? sb.ToString(0, max) : sb.ToString();
+            }
+            string Text(string key, string def)
+            {
+                string s = Get(key, def, 7);
+                return s.Length > 0 ? s : def;
+            }
+            return new TimeLocale
+            {
+                TimeSep = Get("sTime", d.TimeSep, 1),
+                DateSep = Get("sDate", d.DateSep, 1),
+                ShortDate = Get("sShortDate", d.ShortDate, 0x27),
+                LongDate = Get("sLongDate", d.LongDate, 0x27),
+                DateOrder = Get("iDate", "1", 0xff) switch
+                {
+                    "0" => 0,
+                    "2" => 2,
+                    _ => 1,
+                },
+                Hour24 = Get("iTime", "0", 0xff) == "1",
+                Am = Text("s1159", d.Am),
+                Pm = Text("s2359", d.Pm),
+            };
+        }
 
         /// <summary>sShortDate with its year run(s) replaced by one 'yyyy' (the extended date
         /// format).</summary>

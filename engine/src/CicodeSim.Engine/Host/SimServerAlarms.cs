@@ -107,7 +107,7 @@ namespace CicodeSim.Host
             o.Set("on", JsonValue.Of(st != null && st.On));
             o.Set("ack", JsonValue.Of(st == null || st.Ack || !st.InList));
             o.Set("disabled", JsonValue.Of(st != null && st.Disabled));
-            o.Set("onTime", st != null && st.Transitions != 0 && st.InList ? AlarmIso(w, st.OnTime) : "");
+            o.Set("onTime", st != null && st.InList && st.OnTime != null ? AlarmIso(w, st.OnTime.Value) : "");
             return o;
         }
 
@@ -129,7 +129,7 @@ namespace CicodeSim.Host
             o.Set("on", JsonValue.Of(st.On));
             o.Set("ack", JsonValue.Of(st.Ack || !st.InList));
             o.Set("disabled", JsonValue.Of(st.Disabled));
-            o.Set("onTime", st.InList ? AlarmIso(w, st.OnTime) : "");
+            o.Set("onTime", st.InList && st.OnTime != null ? AlarmIso(w, st.OnTime.Value) : "");
             o.Set("count", JsonValue.Of(hw.Count));
             return o;
         }

@@ -48,6 +48,10 @@ namespace CicodeSim.Sim
         /// <summary>The simulated computer's time zone (default: this machine's).</summary>
         public TimeZoneInfo? TimeZone;
 
+        /// <summary>The simulated computer's date and time formats (default: TimeLocale.Default,
+        /// the same on every computer; ctsim serve and dap pass this computer's).</summary>
+        public TimeLocale? Locale;
+
         /// <summary>A ctsim-trace JSONL output (traces/README.md), null = none.</summary>
         public string? TracePath;
 
@@ -543,6 +547,7 @@ namespace CicodeSim.Sim
                 new SimHostOptions
                 {
                     TimeZone = options.TimeZone,
+                    Locale = options.Locale,
                     Sandbox = options.Sandbox ?? SimHost.SimulationSandbox(),
                     Interaction = options.Interaction,
                 }
@@ -554,6 +559,7 @@ namespace CicodeSim.Sim
             Host.Outside.DllTimeoutMs = options.DllTimeoutSeconds * 1000;
             var config = CodeConfig.FromParams((sec, key, def) => World.Param(sec, key, def) ?? def);
             config.MaxSliceOps = WorldRun.SliceOps;
+            config.RealTimePage = true;
             config.ParkPolls = true;
             Vm = new CicodeVm(Library, WorldBuiltins.Create(Host), World.Tags, World.Clock, null, config);
             Scheduler = new Scheduler(Vm);
@@ -564,6 +570,8 @@ namespace CicodeSim.Sim
             Debugger = new DebugTarget(this);
             Pages = new SimPages(this);
             Host.ReportSource = () => Pages.CodeUnit();
+            // (until a page shows: the animator then takes it over)
+            TrendTags.Of(World).WantSamples = trend => Pages.EnsureAnimator().Sampler.Want(trend);
             Boot = new RuntimeStartup(this);
             // a waiting 'startup auto' runs once window 0 shows a page, however it was shown
             World.Display.PageShown += w => Boot.PageShown(w.Number);
@@ -578,6 +586,7 @@ namespace CicodeSim.Sim
             Scheduler.TaskEnded += OnTaskEnded;
             World.Tags.Subscribe(ch => _changedTags.Add(ch.Name));
             World.Tags.LockedWrite = OnLockedWrite;
+            World.Tags.WriteRefused = OnWriteRefused;
             World.Tags.CodeUsed = OnTagUsed;
             World.Users.Listeners.Add(_ =>
             {
@@ -1266,11 +1275,6 @@ namespace CicodeSim.Sim
         {
             if (task.NoDebug)
                 return;
-            // a halting Cicode error is a hardware alarm on the runtime (the SA / Tab_Style
-            // Hardware pages list them): ON unacknowledged, the same code again counts up
-            // (AlarmDb.RaiseHardware); its ErrPage the built-in it failed in, as the report says
-            if (halting && !suppressed)
-                RaiseCicodeHardwareAlarm(task, code);
             // foreground code (page expressions, every object every scan): an error ErrSet
             // suppresses is the code's own business (the library's _LibControl_* read missing
             // names on purpose), the others once per text per 10 s of real time (a page whose
@@ -1340,15 +1344,28 @@ namespace CicodeSim.Sim
             );
         }
 
-        private void RaiseCicodeHardwareAlarm(CicodeTask task, int code)
+        internal void OnEvalSuspended(CicodeTask t) =>
+            Emit(
+                "warning",
+                "Error 285 stopped this code "
+                    + Page.PageRun.MaxTooLong.ToString(CultureInfo.InvariantCulture)
+                    + " times in a row. It does not run again until the page opens or the code changes.",
+                t,
+                "hardware",
+                Errors.FgTooLong
+            );
+
+        /// <summary>A tag write of Cicode was refused: the code itself goes on and IsError() stays
+        /// 0, so the log says it, at the line that wrote.</summary>
+        private void OnWriteRefused(TagWriteFailure f)
         {
-            try
-            {
-                string page =
-                    task.CurrentBuiltin >= 0 ? Vm.Table.Name(task.CurrentBuiltin) : (task.Func?.Name ?? "");
-                World.Alarms.RaiseHardware(code, Errors.Text(code), "Cicode", page);
-            }
-            catch (Exception x) when (!(x is OutOfMemoryException)) { }
+            if (
+                f.Task == null
+                || f.Task.NoDebug
+                || !ReportDue(f.Code, f.Task, f.Task.Foreground ? 1 : BackgroundBurst, f.Name)
+            )
+                return;
+            Emit("warning", f.ToString(), f.Task, "hardware", f.Code, tag: f.Name);
         }
 
         /// <summary>A value as Cicode text: a string quoted (cut at 200 characters), a number
@@ -1380,10 +1397,12 @@ namespace CicodeSim.Sim
 
         /// <summary>An error report is due: fewer than <paramref name="burst"/> reports of it in
         /// the 10 s since its first one (by code, function and the built-in it failed in).</summary>
-        private bool ReportDue(int code, CicodeTask task, int burst)
+        private bool ReportDue(int code, CicodeTask task, int burst, string tag = "")
         {
             string key =
                 code.ToString(CultureInfo.InvariantCulture)
+                + "|"
+                + tag
                 + "|"
                 + (task.Func?.Name ?? task.Name)
                 + "|"
@@ -2196,11 +2215,7 @@ namespace CicodeSim.Sim
         }
 
         /// <summary>A variable tag the running simulation has and the project no longer.</summary>
-        private static bool Deleted(
-            CicodeSim.World.TagDb db,
-            Compiler.Codegen.SourceLibrary src,
-            string name
-        )
+        private static bool Deleted(CicodeSim.World.TagDb db, Compiler.Codegen.SourceLibrary src, string name)
         {
             var hit = db.NotUsed(() => db.Resolve(name, "", "", ""));
             return hit.Tag != null

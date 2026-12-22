@@ -59,14 +59,14 @@ namespace CicodeSim.Tests.Builtins
             {
                 Assert.Equal("08:00 AM", S(s.Result("f0")));
                 Assert.Equal("08:00:00 AM", S(s.Result("f1")));
-                Assert.Equal("01-10-26", S(s.Result("f2")));
+                Assert.Equal("01/10/26", S(s.Result("f2")));
                 Assert.Equal("Thursday, 1 October 2026", S(s.Result("f3")));
                 Assert.Equal("Thu Oct 01 2026 08:00:00 AM", S(s.Result("f4")));
                 Assert.Equal("01:02:05", S(s.Result("f5")));
                 Assert.Equal("01:02:05.123", S(s.Result("f6")));
                 Assert.Equal("01:02", S(s.Result("f7")));
                 Assert.Equal("  1 Days  1 Hours  1 min  1 sec", S(s.Result("f8")));
-                Assert.Equal("01-10-2026", S(s.Result("f9")));
+                Assert.Equal("01/10/2026", S(s.Result("f9")));
                 Assert.Equal("2026-10-01 08:00:00", S(s.Result("f10")));
                 Assert.Equal("12:34:56 AM", S(s.Result("f11"))); // the runtime labels noon AM in format 11
                 Assert.Equal("01:00:00 PM", S(s.Result("f11b")));
@@ -114,6 +114,41 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("1", S(s.Result("ti1")));
             Assert.Equal("1", S(s.Result("di1")));
             Assert.Equal(".", S(s.Result("di2")));
+        }
+
+        [Fact]
+        public void DateReadsBackWhatItWrites()
+        {
+            var s = Make(pb =>
+            {
+                // Back(): RETURN StrToDate(TimeToStr(T0, 2))
+                foreach (int fmt in new[] { 2, 9 })
+                    pb.Function("Back" + fmt, "", Types.Long)
+                        .ConstInt(T0)
+                        .ConstInt(fmt)
+                        .ConstInt(0)
+                        .Func("TimeToStr", 3)
+                        .Func("StrToDate", 1)
+                        .RetValue()
+                        .End();
+            });
+            Assert.Equal(T0 - 8 * 3600, I(s.Result("Back2")));
+            Assert.Equal(T0 - 8 * 3600, I(s.Result("Back9")));
+            s.Host.Locale = TimeLocale.OfWindows();
+            Assert.Equal(T0 - 8 * 3600, I(s.Result("Back2")));
+        }
+
+        [Fact]
+        public void TheWindowsSettingsAreTheRegionalOnes()
+        {
+            var L = TimeLocale.OfWindows();
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\International"))
+            {
+                Assert.Equal((string?)k!.GetValue("sShortDate"), L.ShortDate);
+                Assert.Equal((string?)k.GetValue("sTime"), L.TimeSep);
+                Assert.Equal((string?)k.GetValue("sDate"), L.DateSep);
+                Assert.Equal((string?)k.GetValue("iTime") == "1", L.Hour24);
+            }
         }
 
         [Fact]
@@ -190,7 +225,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("Dec", S(s.Result("di8")));
             Assert.Equal("January", S(s.Result("di9")));
             Assert.Equal("", S(s.Result("di9x")));
-            Assert.Equal("dd-mm-yyyy", S(s.Result("di5")));
+            Assert.Equal("dd/mm/yyyy", S(s.Result("di5")));
             Assert.Equal("AM", S(s.Result("ti3")));
             Assert.Equal("PM", S(s.Result("ti4")));
             Assert.Equal(T0 + 60, I(s.Result("add")));

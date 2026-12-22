@@ -1192,7 +1192,7 @@ namespace CicodeSim.Tests.Page
             get.Begin();
             get.LoadVar("g").RetValue();
             get.End();
-            // about 40,000 instructions: more than the simulation's 20,000 a background slice,
+            // about 160,000 instructions: more than the simulation's 20,000 a background slice,
             // less than a foreground slice (TimeSlicePage 500 ms)
             lb.Pools.CodeVar("n", Types.Long, init: 0);
             var spin = lb.Function("Spin", "", Types.Long);
@@ -1204,7 +1204,7 @@ namespace CicodeSim.Tests.Page
                 .Op("Add")
                 .StoreVar("n")
                 .LoadVar("n")
-                .ConstInt(5000)
+                .ConstInt(20000)
                 .Op("Lt")
                 .BrTrue("top");
             spin.LoadVar("n").RetValue();
@@ -1233,15 +1233,9 @@ namespace CicodeSim.Tests.Page
             p.Dyn(71, 0x05, -1, ("TXTMODE", 4L), ("TXT_STR", p.Code(c => c.Call("Spin", 0).Convert(7))));
             Assert.Equal(0, a.Open("TestPage", 0, compiled: p.Build()));
             Assert.Equal("7", a.Run(0)!.State.Objects[70].Text);
-            // page code runs with the foreground count (100,000 here), the VM keeps its own
-            Assert.Equal(100000, a.ForegroundOps);
-            Assert.Equal("5000", a.Run(0)!.State.Objects[71].Text);
-            Assert.Equal(20000, vm.Config.MaxSliceOps);
-            // with the VM's own 20,000 the same expression stops (285, halted)
-            long halted = a.StatsOf("display_string").Halted;
-            a.ForegroundOps = 20000;
-            a.RunScans(1);
-            Assert.Equal(halted + 1, a.StatsOf("display_string").Halted);
+            // page code has the runtime's 500 ms ([Code]TimeSlicePage), not a background slice
+            Assert.Equal("20000", a.Run(0)!.State.Objects[71].Text);
+            Assert.Equal(0, a.StatsOf("display_string").Halted);
             // a VM without an instruction count is refused (no hang on the simulated clock)
             var bare = new CicodeVm(
                 lib,
@@ -1258,7 +1252,7 @@ namespace CicodeSim.Tests.Page
         public void AnExplicitConfigStillBoundsForegroundCode()
         {
             // MaxSliceOps 0 (no count) and a simulated clock that stands still while code runs:
-            // the animator still counts the slice, so the loop halts (285) instead of hanging
+            // the foreground slice still has its instruction count, so the loop halts (285)
             var cfg = CodeConfig.FromParams((s, k, d) => d);
             Assert.Equal(0, cfg.MaxSliceOps);
             var a = new Animator(_world, new Program(), null, cfg);
@@ -1266,6 +1260,37 @@ namespace CicodeSim.Tests.Page
             p.Dyn(60, 0x05, -1, ("TXTMODE", 4L), ("TXT_STR", p.Code(c => c.Label("top").Branch("top"))));
             Assert.Equal(0, a.Open("TestPage", 0, compiled: p.Build()));
             Assert.Equal(1, a.StatsOf("display_string").Halted);
+        }
+
+        [Fact]
+        public void PageCodeStoppedBy285AgainAndAgainIsNotEvaluatedAnyMore()
+        {
+            // LocInt = LocInt + 1, then an endless loop
+            var cfg = CodeConfig.FromParams((s, k, d) => d);
+            cfg.TimeSlicePage = 20;
+            var a = new Animator(_world, new Program(), null, cfg);
+            var p = new PageFixture();
+            p.Dyn(
+                60,
+                0x05,
+                -1,
+                ("TXTMODE", 4L),
+                (
+                    "TXT_STR",
+                    p.Code(c =>
+                        c.Load("LocInt").ConstInt(1).Op("Add").Store("LocInt").Label("top").Branch("top")
+                    )
+                )
+            );
+            Assert.Equal(0, a.Open("TestPage", 0, compiled: p.Build()));
+            a.RunScans(6);
+            Assert.Equal(3.0, Num("LocInt"));
+            Assert.Single(
+                a.Logs.FindAll(l => l.StartsWith("AN 60 ") && l.Contains("not evaluated any more"))
+            );
+            // the page opened again: it runs again
+            Assert.Equal(0, a.Open("TestPage", 0, compiled: p.Build()));
+            Assert.Equal(4.0, Num("LocInt"));
         }
 
         [Fact]

@@ -327,6 +327,11 @@ namespace CicodeSim.Compiler.Syntax
         public string Label;
         public List<string> Args;
 
+        /// <summary>The text it stands for, read where the label is (set by the resolver; null when
+        /// it has an error): a value, or the statements of a label that is a statement.</summary>
+        public Expr? Value;
+        public List<Stmt>? Body;
+
         public Intrinsic(int code, string codeDigits, string label, IList<string> args, int pos, int line)
             : base(pos, line)
         {

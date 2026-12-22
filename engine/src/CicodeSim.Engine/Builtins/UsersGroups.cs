@@ -155,10 +155,11 @@ namespace CicodeSim.Builtins
 
         [Builtin(
             "Login",
+            Status = BuiltinStatus.Partial,
             Doc = "1192340",
             Effects = "logs the user in (World.Users.Login)",
             Errors = "274 an unknown user (prompt 'Invalid username or password'; raised and returned; guess on the code); 282 bSync in foreground code (raised and returned)",
-            Notes = "Already logged in as that user: 0. The password is not checked (users.dbf holds no readable password). A non-zero bSync waits one turn; in foreground code the user is logged in first, then 282 is raised and returned (the login, then CodeBlock; the runtime waits only while counts a pending server entry: verify). sLanguage is ignored (no language switch simulated)."
+            Notes = "Already logged in as that user: 0. The password is not checked (users.dbf holds no readable password). A non-zero bSync waits one turn; in foreground code the user is logged in first, then 282 is raised and returned (the login, then CodeBlock; the runtime waits only while counts a pending server entry: verify). The language of sLanguage is not simulated."
         )]
         private static Value Login(SimHost h, CicodeTask t, ArgList a)
         {
@@ -168,6 +169,8 @@ namespace CicodeSim.Builtins
             string user = A.S(a.Get(0));
             bool sync = a.Count > 2 && A.Short(A.I(a.Get(2))) != 0; // CodeBlock for any non-zero bSync
             var u = w.Users;
+            if (a.Count > 3 && A.S(a.Get(3)).Length > 0)
+                h.NoteStub(t, "Login", a, W.I(0));
             if (!u.Session.IsDefault && C.IEq(u.Session.Name, user))
                 return W.I(0);
             if (u.Login(user, A.S(a.Get(1))) != 0)

@@ -73,11 +73,6 @@ namespace CicodeSim.Page
         /// <summary>Supplies a compiled page by name before its .RDB is read.</summary>
         public Func<string, CompiledPage?>? CompiledSource;
 
-        /// <summary>Instructions per foreground slice before 285: the simulated clock stands still
-        /// while code runs, so the slice is counted (200 x [Code]TimeSlicePage ms, the background
-        /// 20000 per 100 ms of WorldRun.SliceOps scaled).</summary>
-        public int ForegroundOps;
-
         private World.Timer? _flash,
             _anim;
 
@@ -109,10 +104,9 @@ namespace CicodeSim.Page
             if (config == null)
                 config = CodeConfig.FromParams((sec, key, def) => world.Param(sec, key, def) ?? def);
             // the simulated clock stands still while code runs: without an instruction count a
-            // loop in page code (foreground: 285 after the slice) would never end
+            // background loop would never let the scans go on
             if (config.MaxSliceOps <= 0)
                 config.MaxSliceOps = 200 * Math.Max(1, config.TimeSlicePage);
-            ForegroundOps = config.MaxSliceOps;
             Tags = new PageTags(world.Tags, Display);
             var reg = builtins ?? WorldBuiltins.Create(world);
             Host = WorldBuiltins.HostOf(reg);
@@ -127,23 +121,11 @@ namespace CicodeSim.Page
         {
             if (vm.Config.MaxSliceOps <= 0)
                 throw new ArgumentException(
-                    "the VM counts no instructions per slice (CodeConfig.MaxSliceOps 0): on the simulated clock a loop in page code would never end",
+                    "the VM counts no instructions per slice (CodeConfig.MaxSliceOps 0): on the simulated clock a loop in a command would never let the scans go on",
                     nameof(vm)
                 );
             World = world;
             Display = world.Display;
-            // the host's instructions per ms of its background slice, over the foreground slice:
-            // the simulation's 20,000 per 100 ms gives 100,000 for TimeSlicePage 500, the count
-            // the other constructor uses (RunToEnd applies it to foreground runs only)
-            var vc = vm.Config;
-            ForegroundOps = (int)
-                Math.Max(
-                    1,
-                    Math.Min(
-                        int.MaxValue,
-                        (long)vc.MaxSliceOps * Math.Max(1, vc.TimeSlicePage) / Math.Max(1, vc.TimeSlice)
-                    )
-                );
             Tags = new PageTags(world.Tags, Display);
             vm.Tags = Tags;
             vm.Associations = Tags;
@@ -165,6 +147,7 @@ namespace CicodeSim.Page
             // the sequence of events and alarm summary the alarm lists of types 10, 15 and 16
             // show, from now on
             AlarmEventLog.Attach(World);
+            CicodeSim.World.TrendTags.Of(World).WantSamples = trend => Sampler.Want(trend);
             StartTimers();
         }
 
@@ -181,6 +164,7 @@ namespace CicodeSim.Page
             _flash?.Cancel();
             _anim?.Cancel();
             _sampler?.Dispose();
+            CicodeSim.World.TrendTags.Of(World).WantSamples = null;
             StopRepeat();
             foreach (var w in Display.Windows)
                 if (w.Page?.Runtime is PageRun r && r.Animator == this)
@@ -283,6 +267,7 @@ namespace CicodeSim.Page
         internal void HardwareAlarm(int code, string text)
         {
             LogLine("hardware alarm " + code.ToString(CultureInfo.InvariantCulture) + ": " + text);
+            Host?.RaiseHardware(Vm, code, "", text, SimHost.AnimationDevice);
             var s = StatsOf("hardware_alarm");
             s.Errors.TryGetValue(code, out long n);
             s.Errors[code] = n + 1;
@@ -350,6 +335,22 @@ namespace CicodeSim.Page
 
         internal void NoteEvalHalt(string cls, int an, CicodeTask t) => EvalHalted?.Invoke(cls, an, t);
 
+        /// <summary>Page code is not evaluated any more: error 285 stopped it
+        /// <see cref="PageRun.MaxTooLong"/> times in a row (its last run).</summary>
+        public Action<CicodeTask>? EvalSuspended;
+
+        internal void NoteSuspended(string cls, int an, CicodeTask t)
+        {
+            LogLine(
+                "AN "
+                    + an.ToString(CultureInfo.InvariantCulture)
+                    + " "
+                    + cls
+                    + ": stopped by error 285 again and again, not evaluated any more"
+            );
+            EvalSuspended?.Invoke(t);
+        }
+
         /// <summary>Where a halted task stopped: 'function line n' of its innermost frame with a
         /// function (else the code block's label), the frames outwards after ' &lt; '.</summary>
         public static string HaltPlace(CicodeTask t)
@@ -400,23 +401,6 @@ namespace CicodeSim.Page
         }
 
         private void RunToEnd(CicodeTask t)
-        {
-            // the foreground slice's instruction count (the VM has one count for every task: on a
-            // VM shared with a simulation it is the background's)
-            var cfg = Vm.Config;
-            int saved = cfg.MaxSliceOps;
-            cfg.MaxSliceOps = ForegroundOps;
-            try
-            {
-                RunSlices(t);
-            }
-            finally
-            {
-                cfg.MaxSliceOps = saved;
-            }
-        }
-
-        private void RunSlices(CicodeTask t)
         {
             int n = 0;
             while (!t.Done && n < 64)
@@ -481,7 +465,7 @@ namespace CicodeSim.Page
                 LogLine(label + ": " + e.Message);
                 return null;
             }
-            pageBound?.Tasks.Add(t);
+            pageBound?.Page.Tasks.Add(t);
             Trace(
                 window,
                 pageBound?.Page.Name ?? "",
@@ -1022,12 +1006,10 @@ namespace CicodeSim.Page
             {
                 run.Closed = true;
                 run.ScanTimer?.Cancel();
-                foreach (var t in run.Tasks)
-                    if (!t.Done)
-                        Vm.Halt(t, "page closed");
                 if (_repeat != null && _repeat.Run == run)
                     StopRepeat();
             }
+            w.Page.Tasks.End("page closed");
             Display.OnPageClosing(w, w.Page); // Array*ByAn arrays freed
             // the page's trend objects and alarm lists go with it
             PageObjectTables.Of(Display).PageClosed(window, name);
@@ -1084,6 +1066,7 @@ namespace CicodeSim.Page
                 if (c.Open && c.Parent == window && c.Number != window)
                     FreeWindow(c.Number);
             Close(window, freeChildren: false);
+            w.Tasks.End("window freed");
             w.Open = window == 0 && Display.OpenCount() == 1;
             w.Parent = -1;
             w.Mode = 0;

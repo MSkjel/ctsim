@@ -29,16 +29,16 @@ namespace CicodeSim.Tests.Compiler
             string src = CicodeSim.Compiler.Syntax.Lexer.SourceText(
                 File.ReadAllBytes(Path.Combine(dir, "conformance.ci"))
             );
-            var unit = Units
-                .ForTexts(
-                    "CiSimRT",
-                    new List<KeyValuePair<string, string>>
-                    {
-                        new KeyValuePair<string, string>("conformance.ci", src),
-                    },
-                    func0
-                )
-                .Compile();
+            var unit = Units.ForTexts(
+                "CiSimRT",
+                new List<KeyValuePair<string, string>>
+                {
+                    new KeyValuePair<string, string>("conformance.ci", src),
+                },
+                func0
+            );
+            unit.TagStartDigit = false; // (this machine's citect.ini may have it on: '1e21' is a tag then)
+            unit.Compile();
             Assert.Empty(unit.Errors());
             var img = LibraryBuilder.Build(unit);
             Assert.Empty(img.Failed);

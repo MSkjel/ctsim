@@ -80,25 +80,24 @@ namespace CicodeSim.Builtins
         }
 
         // ------------------------------------------------------------------ periodic samples
-        /// <summary>A sample TrnSetTable wrote for <paramref name="tag"/> within half a period of
-        /// <paramref name="unix"/> (Unix seconds).</summary>
-        internal static bool TryWritten(SimHost h, string tag, double unix, double period, out double v)
+        /// <summary>The samples TrnSetTable wrote for <paramref name="tag"/> after
+        /// <paramref name="from"/> up to <paramref name="to"/> (Unix seconds), oldest first.</summary>
+        internal static List<double> Written(SimHost h, string tag, double from, double to)
         {
-            v = 0;
+            var o = new List<double>();
             if (!Stores.TryGetValue(h, out var st) || !st.Periodic.TryGetValue(tag.Trim(), out var s))
-                return false;
-            long at = Key(unix),
-                half = Math.Max(1, Key(period) / 2);
+                return o;
+            long first = Key(from),
+                last = Key(to);
             foreach (var kv in s)
             {
-                if (kv.Key < at - half)
+                if (kv.Key <= first)
                     continue;
-                if (kv.Key > at + half)
+                if (kv.Key > last)
                     break;
-                v = kv.Value;
-                return true;
+                o.Add(kv.Value);
             }
-            return false;
+            return o;
         }
 
         [Builtin(

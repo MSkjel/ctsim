@@ -126,7 +126,8 @@ namespace CicodeSim.Builtins
         /// <summary>The last SQL call failed (SQLErrMsg's text).</summary>
         internal bool SqlFailed;
 
-        /// <summary>A stub ran: it counts in the VM's not-simulated table (the ctsim/notSimulated
+        /// <summary>A stub ran, or a partial built-in was asked for the part that is not
+        /// simulated: it counts in the VM's not-simulated table (the ctsim/notSimulated
         /// event) and goes to the trace as a 'stub' event.</summary>
         internal void NoteStub(CicodeTask t, string name, ArgList a, Value result)
         {

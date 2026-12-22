@@ -127,7 +127,11 @@ namespace CicodeSim.Tests.Host
                     foreach (string asked in new[] { p.Name, p.Name.ToUpperInvariant(), " " + p.Name })
                     {
                         // the root's tags and Include's functions, whatever the page's project
-                        var r = sim.CheckField("PageDisplay(\"NoSuchPage_q\") + Agitator_Cmd", "expression", asked);
+                        var r = sim.CheckField(
+                            "PageDisplay(\"NoSuchPage_q\") + Agitator_Cmd",
+                            "expression",
+                            asked
+                        );
                         Assert.True(r["ok"].Bool, p.Name + ": " + r);
                         Assert.Equal("NoSuchPage_q", Assert.Single(r["warnings"].Items)["name"].Str);
                     }
@@ -138,7 +142,10 @@ namespace CicodeSim.Tests.Host
                 var e = Assert.Throws<System.ArgumentException>(() =>
                     sim.CheckField("1", "expression", "NoSuchProject")
                 );
-                Assert.StartsWith("this simulation does not hold the project NoSuchProject: it runs ", e.Message);
+                Assert.StartsWith(
+                    "this simulation does not hold the project NoSuchProject: it runs ",
+                    e.Message
+                );
                 Assert.Throws<System.ArgumentException>(() => sim.CheckFunctions("NoSuchProject"));
             }
         }
@@ -231,7 +238,8 @@ namespace CicodeSim.Tests.Host
             using (var sim = SimTestUtil.Start(SimCorpus.Example, clock: "paused"))
             {
                 sim.Invoke(() => sim.World.Tags.SimulateUndefined = true);
-                const string text = "TagRead(\"NoSuchTag_q\"); NoSuchTag_x = 1; PageDisplay(\"NoSuchPage_q\");";
+                const string text =
+                    "TagRead(\"NoSuchTag_q\"); NoSuchTag_x = 1; PageDisplay(\"NoSuchPage_q\");";
                 string[] want = { Tag(9, "NoSuchTag_q"), Tag(25, "NoSuchTag_x"), Page(54, "NoSuchPage_q") };
                 Assert.Equal(want, Warnings(sim, text, "command"));
                 var w = Check(sim, text, "command")["warnings"].Items;

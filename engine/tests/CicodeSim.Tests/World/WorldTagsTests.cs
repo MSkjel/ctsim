@@ -152,8 +152,11 @@ namespace CicodeSim.Tests.World
             Assert.Equal((Types.Timestamp, (long)start, 0xC0UL, 0UL), (vt.T, vt.I, vt.Q, vt.Ts));
             var q = t.Read(Ref("Tank1_Level", item: "q"), Task());
             Assert.Equal((Types.Quality, 0xC0L), (q.T, q.I));
-            // a lightweight TAGREF carries no timestamps
-            Assert.Equal(0UL, t.Read(Ref("Tank1_Level", lightweight: 1), Task()).Ts);
+            // a lightweight TAGREF: its timestamp, not the value's and the quality's
+            var light = t.Read(Ref("Tank1_Level", lightweight: 1), Task());
+            Assert.Equal((start, 0UL, 0UL), (light.Ts, light.Vts, light.Qts));
+            var time = t.Read(Ref("Tank1_Level", item: "t", lightweight: 1), Task());
+            Assert.Equal((Types.Timestamp, (long)start), (time.T, time.I));
             // unknown: bad quality + 424 (hostapi, doc: 1130208)
             var tk = Task();
             v = t.Read(Ref("NoSuchTag"), tk);
@@ -226,7 +229,7 @@ namespace CicodeSim.Tests.World
             t.Write(Ref("Motor_Speed"), Real(0.1), Task());
             Assert.Equal(0.1, t.Get("Motor_Speed").D, 7); // a 4-byte REAL
             Assert.NotEqual(0.1, t.Get("Motor_Speed").D);
-            Assert.Equal(433, t.Write(Ref("Count_Long"), Str("12abc"), Task()));
+            Assert.Equal(434, t.Write(Ref("Count_Long"), Str("12abc"), Task()));
             t.Write(Ref("Count_Long"), Str("1,5"), Task()); // ',' read as '.'
             Assert.Equal(2L, t.Get("Count_Long").I);
         }
@@ -270,8 +273,8 @@ namespace CicodeSim.Tests.World
         {
             var t = _w.Tags;
             t.Set("Tank1_Temp", 40.0, by: "scenario");
-            Assert.Equal(274, t.Write(Ref("Tank1_Temp", element: "status"), Long(1), Task()));
-            Assert.Equal(274, t.Write(Ref("Tank1_Temp", element: "valid"), Long(1), Task()));
+            Assert.Equal(9, t.Write(Ref("Tank1_Temp", element: "status"), Long(1), Task()));
+            Assert.Equal(9, t.Write(Ref("Tank1_Temp", element: "valid"), Long(1), Task()));
             // '.v' writes the value, the other items are refused
             Assert.Equal(0, t.Write(Ref("Tank1_Temp", item: "v"), Real(40.0), Task()));
             Assert.Equal(274, t.Write(Ref("Tank1_Temp", item: "q"), Real(1.0), Task()));
@@ -289,12 +292,12 @@ namespace CicodeSim.Tests.World
             // mode 4 tracks Valid and refuses override writes (doc: 1064783)
             t.Write(Ref("Tank1_Temp", element: "overridemode"), Long(4), Task());
             Assert.Equal(41.0, t.Read(Ref("Tank1_Temp"), Task()).D);
-            Assert.Equal(274, t.Write(Ref("Tank1_Temp", element: "override"), Real(1.0), Task()));
-            Assert.Equal(274, t.Write(Ref("Tank1_Temp", element: "overridemode"), Long(9), Task()));
+            Assert.Equal(9, t.Write(Ref("Tank1_Temp", element: "override"), Real(1.0), Task()));
+            Assert.Equal(257, t.Write(Ref("Tank1_Temp", element: "overridemode"), Long(9), Task()));
             t.Write(Ref("Tank1_Temp", element: "overridemode"), Long(0), Task());
             // control inhibit forbids Field writes (doc: 1064782)
             t.Write(Ref("Tank1_Temp", element: "controlmode"), Long(1), Task());
-            Assert.Equal(274, t.Write(Ref("Tank1_Temp"), Real(1.0), Task()));
+            Assert.Equal(9, t.Write(Ref("Tank1_Temp"), Real(1.0), Task()));
             Assert.True(Quality.IsControlInhibit(t.Read(Ref("Tank1_Temp", element: "field"), Task()).Q));
         }
 

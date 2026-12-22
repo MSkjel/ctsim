@@ -31,8 +31,7 @@ namespace CicodeSim
         private static Dictionary<string, string> Built()
         {
             var o = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            using var s =
-                typeof(SourceState).Assembly.GetManifestResourceStream("CicodeSim.sources.txt")
+            using var s = typeof(SourceState).Assembly.GetManifestResourceStream("CicodeSim.sources.txt")
                 ?? throw new InvalidOperationException("the build has no list of its files");
             using var r = new StreamReader(s);
             for (string? line = r.ReadLine(); line != null; line = r.ReadLine())

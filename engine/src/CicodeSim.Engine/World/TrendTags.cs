@@ -513,7 +513,7 @@ namespace CicodeSim.World
         // ------------------------------------------------------------------ expression samples
         /// <summary>Samples of the trends whose expression is not one tag (the trend server
         /// evaluates the compiled EXPR every SAMPLEPER; the page animator does it for the trends
-        /// a pen shows, from the first time one does: Page.TrendSampler).</summary>
+        /// a pen shows or TrnGetTable reads, from the first time one does: Page.TrendSampler).</summary>
         private readonly Dictionary<string, List<(double T, double V, ulong Q)>> _samples = new Dictionary<
             string,
             List<(double, double, ulong)>
@@ -550,6 +550,20 @@ namespace CicodeSim.World
             return true;
         }
 
+        /// <summary>Starts the sampling of an expression trend by name (Page.TrendSampler, the one
+        /// that can run its code); null without one.</summary>
+        public Action<string>? WantSamples;
+
+        /// <summary>The time of the first sample of an expression trend after <paramref name="t"/>,
+        /// null when none.</summary>
+        public double? NextSample(string trend, double t)
+        {
+            if (!_samples.TryGetValue(Key(trend), out var l))
+                return null;
+            int at = TagHistory.LastAt(l, t + 1e-9) + 1;
+            return at < l.Count ? l[at].T : (double?)null;
+        }
+
         /// <summary>The sample of an expression trend at simulated time <paramref name="t"/>: the
         /// last one at or before it; false before the first.</summary>
         public bool TrySampleAt(string trend, double t, out double value, out ulong quality)
@@ -558,20 +572,7 @@ namespace CicodeSim.World
             quality = 0;
             if (!_samples.TryGetValue(Key(trend), out var l) || l.Count == 0)
                 return false;
-            int lo = 0,
-                hi = l.Count - 1,
-                at = -1;
-            while (lo <= hi)
-            {
-                int mid = (lo + hi) >> 1;
-                if (l[mid].T <= t + 1e-9)
-                {
-                    at = mid;
-                    lo = mid + 1;
-                }
-                else
-                    hi = mid - 1;
-            }
+            int at = TagHistory.LastAt(l, t + 1e-9);
             if (at < 0)
                 return false;
             value = l[at].V;

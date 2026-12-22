@@ -146,10 +146,10 @@ namespace CicodeSim.Builtins
                     {
                         Seq = _seq,
                         Def = a,
-                        OnT = st.OnTime,
+                        OnT = st.OnTime ?? st.Time,
                         By = tr.By,
-                        OffT = st.On ? -1 : st.OffTime,
-                        AckT = st.Ack ? st.AckTime : -1,
+                        OffT = st.On ? -1 : st.OffTime ?? st.Time,
+                        AckT = st.Ack ? st.AckTime ?? st.Time : -1,
                     }
                 );
                 if (Summary.Count > Max)
@@ -157,9 +157,9 @@ namespace CicodeSim.Builtins
                 return;
             }
             if (!st.On && open.OffT < 0)
-                open.OffT = st.OffTime;
+                open.OffT = st.OffTime ?? st.Time;
             if (st.Ack && open.AckT < 0)
-                open.AckT = st.AckTime;
+                open.AckT = st.AckTime ?? st.Time;
         }
     }
 
@@ -453,8 +453,9 @@ namespace CicodeSim.Builtins
                     case "NAME":
                         return hw.Name;
                     case "DESC":
-                    case "ERRDESC":
                         return hw.Desc;
+                    case "ERRDESC":
+                        return hw.ErrDesc;
                     case "ERRPAGE":
                         return hw.Page;
                     case "CATEGORY":

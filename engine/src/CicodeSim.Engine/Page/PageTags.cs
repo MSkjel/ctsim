@@ -13,7 +13,13 @@ using TagRef = CicodeSim.Compiled.TagRef;
 namespace CicodeSim.Page
 {
     /// <summary>The VM's tag access while pages run.</summary>
-    public sealed class PageTags : ITagAccess, ITagElementAccess, ITagScale, IAssociations, IAssociationFormat
+    public sealed class PageTags
+        : ITagAccess,
+            ITagElementAccess,
+            ITagScale,
+            ITagChanges,
+            IAssociations,
+            IAssociationFormat
     {
         public readonly TagDb Db;
         public readonly DisplayState Display;
@@ -221,6 +227,8 @@ namespace CicodeSim.Page
         }
 
         // ------------------------------------------------------------------ ITagAccess
+        public long Changes => Db.Changes;
+
         public Value Read(TagRef r, CicodeTask task)
         {
             var info = Info(r);

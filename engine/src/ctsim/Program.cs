@@ -78,7 +78,10 @@ namespace CicodeSim.Host
             }
             if (!CliArgs.NoneLeft(rest, "--version", VersionUsage))
                 return 2;
-            if (source != null && !(json && System.IO.File.Exists(System.IO.Path.Combine(source, "CicodeSim.sln"))))
+            if (
+                source != null
+                && !(json && System.IO.File.Exists(System.IO.Path.Combine(source, "CicodeSim.sln")))
+            )
             {
                 Console.Error.WriteLine(
                     json

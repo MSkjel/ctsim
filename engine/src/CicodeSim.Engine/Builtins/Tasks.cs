@@ -575,7 +575,12 @@ namespace CicodeSim.Builtins
             {
                 return W.I(-1); // out of Cicode threads: -> -1
             }
-            nt.Data["taskmode"] = mode;
+            var disp = h.World?.Display;
+            var window = disp?.OpenWindow(CicodeSim.World.Display.TaskContext.Window(t, disp.DefaultWindow));
+            if ((mode & 1) != 0)
+                window?.Page?.Tasks.Add(nt);
+            if ((mode & 2) != 0)
+                window?.Tasks.Add(nt);
             // no cluster: the caller's cluster context
             if (cluster.Length == 0 && t.Data.TryGetValue("cluster", out object? own) && own is string oc)
                 cluster = oc;
@@ -593,7 +598,7 @@ namespace CicodeSim.Builtins
             Doc = "1193669",
             Effects = "starts a Cicode task in the VM's scheduler",
             Errors = "274 unknown cluster (returns -1)",
-            Notes = "Mode 8: -1 when a live task of that name exists; modes 1 (page) and 2 (window) are kept in the task's data (no page / window ends it yet); 16 (no I/O wait) starts at once like every simulated task. A name with no user function starts the built-in of that name (as TaskCall). An unknown function or bad argument text returns -1 without an error (433 / 529 write a kernel message to the host's log). A handle is the scheduler's."
+            Notes = "Mode 8: -1 when a live task of that name exists; modes 1 and 2 end the task when the page its creator's window shows changes / that window is freed (a task that does this itself finishes the call first); 16 (no I/O wait) starts at once like every simulated task. A name with no user function starts the built-in of that name (as TaskCall). An unknown function or bad argument text returns -1 without an error (433 / 529 write a kernel message to the host's log). A handle is the scheduler's."
         )]
         private static Value TaskNew(SimHost h, CicodeTask t, ArgList a) =>
             NewTask(h, t, a, A.S(a.Get(0)), A.S(a.Get(1)), A.I(a.Get(2)) & 0xFFFF, -1, A.S(a.Get(3)));
@@ -603,7 +608,7 @@ namespace CicodeSim.Builtins
             Doc = "1193670",
             Effects = "starts a Cicode task in the VM's scheduler",
             Errors = "274 when SubscriptionRate is not -1 or 1..60000, or an unknown cluster (returns -1)",
-            Notes = "As TaskNew; SubscriptionRate (the task's tag subscription rate, -1 = the caller's) is checked, not used. Mode 8 is tested before the rate."
+            Notes = "As TaskNew (the modes too); SubscriptionRate (the task's tag subscription rate, -1 = the caller's) is checked, not used. Mode 8 is tested before the rate."
         )]
         private static Value TaskNewEx(SimHost h, CicodeTask t, ArgList a)
         {

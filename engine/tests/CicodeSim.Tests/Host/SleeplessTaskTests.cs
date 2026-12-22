@@ -84,7 +84,8 @@ namespace CicodeSim.Tests.Host
             WriteDbf(
                 Path.Combine(_dir, "variable.dbf"),
                 Variable,
-                new[] {
+                new[]
+                {
                     WorldFixture.Var("Run_Flag", "INT"),
                     WorldFixture.Var("Last_Text", "STRING"),
                     WorldFixture.Var("Turns", "INT"),
@@ -93,19 +94,51 @@ namespace CicodeSim.Tests.Host
             File.WriteAllText(
                 Path.Combine(_dir, "b.ci"),
                 "FUNCTION Writer()\r\n\tINT t;\r\n\tErrSet(1);\r\n\tWHILE (1) DO\r\n\t\tt = SysTime();\r\n"
-                    + "\t\tIF EquipGetProperty(\"None.Such\", \"State\", 1) = \"\" THEN Last_Text = \"\"; END\r\n"
+                    + "\t\tIF EquipGetProperty(\"None.Such\", \"State\", 1) = \"\" THEN Last_Text = \"off\"; END\r\n"
                     + "\t\tIF Run_Flag THEN Turns = Turns + 1; SleepMS(10); END\r\n\tEND\r\nEND\r\n"
             );
             using (var sim = SimTestUtil.Start(_dir, compile: CicodeSim.Sim.CodeSource.All))
             {
+                sim.Invoke(() => sim.Pages.EnsureAnimator()); // (the tags as they are once a page shows)
                 Spawn(sim, "Writer");
                 SimTestUtil.Until(sim, () => sim.Scheduler.Parked == 1);
                 sim.Invoke(() => sim.StepClock(2000));
                 Assert.InRange(sim.Invoke(() => sim.Scheduler.All.Single().Slices), 1, 500);
+                Assert.Equal("off", sim.Invoke(() => sim.World.Tags.Get("Last_Text").S));
                 sim.Invoke(() => sim.World.Tags.Set("Run_Flag", 1L));
                 sim.Invoke(() => sim.StepClock(1000));
                 Assert.InRange(sim.Invoke(() => sim.World.Tags.Get("Turns").I), 95, 101);
             }
+        }
+
+        [ProjectFact]
+        public void AParkedLoopSeesTheValueOfARefusedWrite()
+        {
+            WriteDbf(
+                Path.Combine(_dir, "variable.dbf"),
+                Variable,
+                new[] { WorldFixture.Var("Level", "INT", ("eng_zero", "0"), ("eng_full", "100")) }
+            );
+            File.WriteAllText(
+                Path.Combine(_dir, "b.ci"),
+                "INT gHigh = 0;\r\nFUNCTION LevelWatcher()\r\n\tWHILE 1 DO\r\n\t\tIF Level > 100 AND NOT gHigh THEN gHigh = 1; END\r\n\tEND\r\nEND\r\n"
+                    + "FUNCTION LevelWriter()\r\n\tINT t = SysTime();\r\n\tWHILE 1 DO\r\n"
+                    + "\t\tIF SysTime() <> t THEN t = SysTime(); Level = 150; END\r\n\tEND\r\nEND\r\n"
+            );
+            foreach (bool writerFirst in new[] { false, true })
+                using (var sim = SimTestUtil.Start(_dir, compile: CicodeSim.Sim.CodeSource.All))
+                {
+                    sim.Invoke(() => sim.Pages.EnsureAnimator()); // (the tags as they are once a page shows)
+                    Spawn(sim, writerFirst ? "LevelWriter" : "LevelWatcher");
+                    Spawn(sim, writerFirst ? "LevelWatcher" : "LevelWriter");
+                    SimTestUtil.Until(sim, () => sim.Scheduler.Parked == 2);
+                    sim.Invoke(() => sim.StepClock(10));
+                    // the clock stands still again, before the write comes back (a question to the
+                    // simulation wakes every loop: one only, at the end)
+                    Thread.Sleep(300);
+                    Assert.True(Var(sim, "gHigh") == 1, "writer first: " + writerFirst);
+                    Assert.InRange(sim.Invoke(() => sim.World.Tags.Get("Level").D), 0, 100);
+                }
         }
 
         [ProjectFact]
@@ -118,9 +151,8 @@ namespace CicodeSim.Tests.Host
                 SimTestUtil.Until(sim, () => sim.Scheduler.Parked == 2);
                 sim.Invoke(() => sim.StepClock(1000));
                 // the clock stands still again
-                SimTestUtil.Until(
-                    sim,
-                    () => sim.Vm.Variable("gSeen")!.Get(0, out _).I == sim.Vm.Variable("gFlag")!.Get(0, out _).I
+                SimTestUtil.Until(sim, () =>
+                    sim.Vm.Variable("gSeen")!.Get(0, out _).I == sim.Vm.Variable("gFlag")!.Get(0, out _).I
                 );
                 Assert.InRange(Var(sim, "gFlag"), 100, 103);
             }
@@ -185,7 +217,10 @@ namespace CicodeSim.Tests.Host
                 double still = Math.Min(Time("pause"), Time("pause"));
                 Spawn(sim, "Ticker");
                 double running = Math.Min(Time("run"), Time("run"));
-                Assert.True(running < still * 1.5 + 0.1, still + " s, with the clock running " + running + " s");
+                Assert.True(
+                    running < still * 1.5 + 0.1,
+                    still + " s, with the clock running " + running + " s"
+                );
             }
         }
 

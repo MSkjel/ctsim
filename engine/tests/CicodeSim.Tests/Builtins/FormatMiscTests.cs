@@ -402,7 +402,10 @@ namespace CicodeSim.Tests.Builtins
             foreach (var kv in fns)
             {
                 var e = (Dictionary<string, object?>)kv.Value!;
-                Assert.Contains((string)e["status"]!, new[] { "implemented", "stub", "refused" });
+                Assert.Contains((string)e["status"]!, new[] { "implemented", "partial", "stub", "refused" });
+                // README: the notes of a partial one name the part that is not simulated
+                if ((string)e["status"]! == "partial")
+                    Assert.Contains("not simulated", (string)e["notes"]!);
                 foreach (string list in new[] { "effects", "errors", "cases", "doc" })
                     if (e.TryGetValue(list, out object? l))
                     {
@@ -448,7 +451,7 @@ namespace CicodeSim.Tests.Builtins
             {
                 Assert.NotNull(CicodeSim.Compiled.Func0Table.Default.Lookup(info.Name));
                 Assert.True(names.Add(info.Name), "twice: " + info.Name);
-                Assert.Contains(info.Status, new[] { "implemented", "stub", "refused" });
+                Assert.Contains(info.Status, new[] { "implemented", "partial", "stub", "refused" });
             }
             var reg = WorldBuiltins.Create((CicodeSim.World.World?)null);
             foreach (string n in names)

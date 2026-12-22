@@ -220,8 +220,13 @@ namespace CicodeSim.Compiler.Codegen
 
         // ---------------------------------------------------------------------------- lines
         /// <summary>L2: a Line equal to the last one emitted is dropped.</summary>
+        // the line of the label whose statements are written (they have no lines of their own)
+        private int _labelLine;
+
         private void Line(int line)
         {
+            if (_labelLine > 0)
+                line = _labelLine;
             if (!_lines || line == _lastLine)
                 return;
             _lastLine = line;
@@ -267,10 +272,11 @@ namespace CicodeSim.Compiler.Codegen
                         // IFDEF(tag, a, b) as a statement: the statements of the text it picks
                         // (corpus: Example EquipObject `IFDEF(Example_Motor.Running,
                         // Toggle(Example_Motor.Running), Prompt(""))`)
-                        var picked = _unit.CompileField(IfdefPick(ifd), "command");
-                        if (picked.Errors.Count > 0 || !(picked.Node is List<Stmt> ps))
-                            throw new CodegenException("IFDEF text does not compile", es.Line);
-                        Block(ps);
+                        var body = ifd.Body ?? throw NoLabelText(ifd);
+                        int line = _labelLine;
+                        _labelLine = line > 0 ? line : es.Line;
+                        Block(body);
+                        _labelLine = line;
                         return;
                     }
                     if (es.Expr is CiVBA vba)
@@ -1615,47 +1621,16 @@ namespace CicodeSim.Compiler.Codegen
 
         private string EuSuffix(Val a) => a.Tag != null ? a.Tag.EngUnits : "";
 
-        /// <summary>The compile-time intrinsics: IFDEF-type ones compile the text
-        /// they pick; __LINE__ is the INT line.</summary>
+        /// <summary>A compiler label ($n) is the text it stands for.</summary>
         private Val EmitIntrinsic(Intrinsic it)
         {
-            if (CompileUnit.IfdefCodes.Contains(it.Code))
-            {
-                var picked = _unit.CompileField(IfdefPick(it), "expression");
-                if (picked.Errors.Count > 0 || !(picked.Node is Expr pe))
-                    throw new CodegenException("IFDEF text does not compile", it.Line);
-                Scan(pe);
-                return Emit(pe);
-            }
-            if (it.Code == 3)
-            {
-                ConstInt(it.Line);
-                return new Val(INT);
-            }
-            throw new CodegenException("intrinsic $" + it.Code, it.Line);
+            var e = it.Value ?? throw NoLabelText(it);
+            Scan(e);
+            return Emit(e);
         }
 
-        /// <summary>The argument text an IFDEF-type intrinsic compiles as
-        /// sTrue when the tag is defined (an empty sTrue = the tag itself), else
-        /// sFalse; the alarm variants test the alarm tables.</summary>
-        private string IfdefPick(Intrinsic e)
-        {
-            var args = new List<string>(e.Args) { "", "", "" };
-            string tag = CitectText.Trim(args[0]);
-            if (tag.Length >= 2 && tag[0] == '"' && tag[tag.Length - 1] == '"')
-                tag = tag.Substring(1, tag.Length - 2);
-            bool defined;
-            if (e.Code == 9)
-                defined = tag.Length > 0 && _unit.TagDefined(tag).defined;
-            else
-                defined = tag.Length > 0 && _unit.Tags.ContainsKey("!" + Lexer.NameKey(tag));
-            if (defined)
-            {
-                string t = CitectText.Trim(args[1]);
-                return t.Length > 0 ? t : tag;
-            }
-            return CitectText.Trim(args[2]);
-        }
+        private static CodegenException NoLabelText(Intrinsic it) =>
+            new CodegenException(it.Label + ": its text does not compile", it.Line);
 
         /// <summary>The name a CiVBA field's code is stored under: table + field + its DBF record
         /// number (1-based) (corpus: Example CiVBA page).</summary>

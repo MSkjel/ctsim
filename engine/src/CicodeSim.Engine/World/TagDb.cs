@@ -148,6 +148,7 @@ namespace CicodeSim.World
     public sealed class TagDb : ITagAccess, ITagElementAccess, ITagScale, ITagChanges
     {
         // -- error codes (doc: 1130208) --------------------------------------------------------
+        public const int ErrReadOnly = 9;
         public const int ErrOutOfRange = 257;
         public const int ErrArrayOverrun = 259; //
         public const int ErrInvalidArgument = 274;
@@ -850,7 +851,15 @@ namespace CicodeSim.World
         /// <summary>Store (0x03) of a TAGREF (TagAccess.write): 0 or a hardware error.</summary>
         public int Write(TagRef r, Value value, CicodeTask task)
         {
-            int code = WriteRef(r, value, FlagsOf(task.WriteLocal, task.ScaleCheck), null, out int err);
+            int code = WriteRef(
+                r,
+                value,
+                FlagsOf(task.WriteLocal, task.ScaleCheck),
+                null,
+                task,
+                false,
+                out int err
+            );
             if (err != 0)
                 task.TagError = err;
             return code;
@@ -873,6 +882,8 @@ namespace CicodeSim.World
                 value,
                 FlagsOf(task.WriteLocal, task.ScaleCheck),
                 Elem(index),
+                task,
+                false,
                 out int err
             );
             if (err != 0)
@@ -905,10 +916,11 @@ namespace CicodeSim.World
             return v;
         }
 
-        /// <summary>A write with an optional element index, for hosts and tests without a VM.</summary>
+        /// <summary>A write with an optional element index, for hosts and tests without a VM: the
+        /// write's own result.</summary>
         public int Write(TagRef r, Value value, SimpleTask? task, int? index = null)
         {
-            int code = WriteRef(r, value, FlagsOf(task), index, out int err);
+            int code = WriteRef(r, value, FlagsOf(task), index, null, true, out int err);
             if (err != 0 && task != null)
                 task.TagError = err;
             return code;
@@ -951,8 +963,18 @@ namespace CicodeSim.World
             Resolved res = ResolveRef(r);
             if (!res.Found)
                 NotFoundRead?.Invoke(r);
+            else if (_shown > 0 && res.CachedState?.Shown is LocalWrite w && ShowsTo(res, index, w))
+            {
+                tagError = 0;
+                return ItemValue(w.Value, res.Item);
+            }
             return ReadResolved(res, index, r.Lightweight != 0, "cicode", out tagError);
         }
+
+        /// <summary>A read of the element a pending write shows its value in.</summary>
+        private static bool ShowsTo(Resolved r, int? index, LocalWrite w) =>
+            (r.Element == "field" || (r.Element.Length == 0 && r.CachedState!.OverrideMode.L == 0))
+            && (index ?? r.Index ?? 0) == w.Index;
 
         /// <summary>Code read a TAGREF that names no tag (424): for tools (ctsim-dev page-sweep lists
         /// the names); no behaviour.</summary>
@@ -1049,7 +1071,8 @@ namespace CicodeSim.World
             }
             if (element == "field" && st.ControlMode.L != 0)
                 q = Quality.WithFlags(q, controlInhibit: true);
-            Value val = MakeValue(defn, raw, q, light ? 0 : e.T, light ? 0 : e.Vt, light ? 0 : e.Qt);
+            // (a lightweight read leaves out the value's and the quality's timestamp, not its own)
+            Value val = MakeValue(defn, raw, q, e.T, light ? 0 : e.Vt, light ? 0 : e.Qt);
             return ItemValue(val, r.Item);
         }
 
@@ -1090,8 +1113,17 @@ namespace CicodeSim.World
         }
 
         // ------------------------------------------------------------------ writing
-        /// <summary>Store a TAGREF from Cicode. Returns 0 or a hardware error.</summary>
-        public int WriteRef(TagRef r, Value value, int flags, int? index, out int tagError)
+        /// <summary>Store a TAGREF. Returns 0 or the error of a write that was not sent (see
+        /// <see cref="WriteAsync"/>); with <paramref name="wait"/> any error.</summary>
+        private int WriteRef(
+            TagRef r,
+            Value value,
+            int flags,
+            int? index,
+            CicodeTask? task,
+            bool wait,
+            out int tagError
+        )
         {
             NoteCodeUsed(r.Tag, r.Item);
             tagError = 0;
@@ -1119,9 +1151,20 @@ namespace CicodeSim.World
             if (!res.Found)
             {
                 tagError = ErrTagNotFound;
+                WriteRefused?.Invoke(
+                    new TagWriteFailure(
+                        r.Tag,
+                        ErrTagNotFound,
+                        WrittenText(WVal.Of(value)),
+                        "no such tag",
+                        task
+                    )
+                );
                 return ErrTagNotFound;
             }
-            return WriteResolved(res, WVal.Of(value), flags, index, "cicode");
+            return wait
+                ? WriteWait(res, WVal.Of(value), flags, index, task, out _)
+                : WriteAsync(res, WVal.Of(value), flags, index, task);
         }
 
         /// <summary>A written value: a VM Value or a plain scenario / viewer value (JSON).</summary>
@@ -1145,10 +1188,140 @@ namespace CicodeSim.World
             public int? Type => IsValue ? V.T : (int?)null;
         }
 
-        public int WriteResolved(Resolved r, WVal value, int flags, int? index, string by)
+        /// <summary>Write and answer the write's own result: 0 or its error (a viewer, a
+        /// scenario).</summary>
+        public int WriteResolved(Resolved r, WVal value, int flags, int? index, string by) =>
+            WriteNow(r, value, flags, index, by, out _, out _);
+
+        /// <summary>
+        /// Write as Cicode does: the write is sent and the code goes on. Returns the error of a
+        /// write that could not be sent, else 0; a write its server refuses fails after the code
+        /// went on (<see cref="WriteFailed"/>), and until then the code of this client reads the
+        /// value it wrote ([Code]WriteLocal; a local variable never shows it) (decompiled: CSAToPSI
+        /// TagWrite, RemoteSubscriptionProxy.LocalWrite / OnLocalWriteCompleted).
+        /// </summary>
+        public int WriteAsync(Resolved r, WVal value, int flags, int? index, CicodeTask? task)
         {
+            int code = WriteNow(r, value, flags, index, "cicode", out bool sent, out string why);
+            if (code == 0)
+                return 0;
+            var f = Failure(r, value, code, why, task);
+            WriteRefused?.Invoke(f);
+            if (!sent)
+                return code;
+            Changes++; // (the value it shows, and the alarm to come)
+            LocalWrite? shown = Show(r, value, flags, index);
+            Clock.CallLater(
+                Math.Max(0.0, WriteDelay),
+                () =>
+                {
+                    if (shown != null)
+                        Unshow(r.CachedState!, shown);
+                    WriteFailed?.Invoke(f);
+                },
+                label: "write " + f.Name
+            );
+            return 0;
+        }
+
+        /// <summary>Write as Cicode that waits for the write does (TagWrite's Synch): 0 or its
+        /// error; <paramref name="sent"/> = the error is the answer to a write that was sent.</summary>
+        public int WriteWait(Resolved r, WVal value, int flags, int? index, CicodeTask? task, out bool sent)
+        {
+            int code = WriteNow(r, value, flags, index, "cicode", out sent, out string why);
+            if (code != 0)
+                WriteRefused?.Invoke(Failure(r, value, code, why, task));
+            return code;
+        }
+
+        private static TagWriteFailure Failure(
+            Resolved r,
+            in WVal value,
+            int code,
+            string why,
+            CicodeTask? task
+        )
+        {
+            string name = r.Kind == "alarm" ? r.Alarm!.Tag : r.Tag!.Name;
+            string element = r.Kind == "alarm" ? r.Prop : r.Element;
+            return new TagWriteFailure(
+                element.Length > 0 ? name + "." + element : name,
+                code,
+                WrittenText(value),
+                why,
+                task
+            );
+        }
+
+        /// <summary>A write of Cicode was refused: raised in the statement that wrote (the
+        /// simulator's own log line, while the task still stands on it).</summary>
+        public Action<TagWriteFailure>? WriteRefused;
+
+        /// <summary>A refused write came back to the client: the runtime raises its hardware alarm
+        /// now.</summary>
+        public Action<TagWriteFailure>? WriteFailed;
+
+        private static string WrittenText(in WVal value) =>
+            value.IsValue && value.V.T == Types.String ? "\"" + value.V.S + "\"" : ToTagString(value);
+
+        /// <summary>Tags showing a value a pending write left in the client.</summary>
+        private int _shown;
+
+        /// <summary>The client shows the value at once: [Code]WriteLocal, not a local variable, the
+        /// Field. It converts the value to the tag's type itself then, so a value the type cannot
+        /// hold is never sent.</summary>
+        private static bool ShowsAtOnce(TagDef d, string element, int flags) =>
+            (flags & TaskFlags.WriteLocal) != 0
+            && d.Kind != TagDef.Local
+            && (element.Length == 0 || element == "field");
+
+        /// <summary>Show a refused value to this client's code until the write fails.</summary>
+        private LocalWrite? Show(Resolved r, in WVal value, int flags, int? index)
+        {
+            if (r.Tag == null || !ShowsAtOnce(r.Tag, r.Element, flags) || ToNumber(value, out Num n) != 0)
+                return null;
+            TagDef d = r.Tag;
+            TagState st = r.CachedState ??= State(d);
+            ulong now = Clock.NowFiletime();
+            var w = st.Shown ?? new LocalWrite();
+            w.Index = index ?? r.Index ?? 0;
+            w.Value =
+                d.Scaled || d.Type == Types.Real
+                    ? Value.RealOf(Types.Real, n.D, Quality.QualityGood, now, now, now)
+                    : Value.Int(d.ValueType, (long)RoundHalfAway(n.D), Quality.QualityGood, now, now, now);
+            w.Pending++;
+            if (st.Shown == null)
+                _shown++;
+            st.Shown = w;
+            return w;
+        }
+
+        /// <summary>The last pending write failed: the tag's own value is back.</summary>
+        private void Unshow(TagState st, LocalWrite w)
+        {
+            if (--w.Pending > 0 || st.Shown != w)
+                return;
+            st.Shown = null;
+            _shown--;
+        }
+
+        /// <summary>The write itself: 0 or an error; <paramref name="sent"/> = the error is the
+        /// server's (or the local variable's) answer to a write that was sent.</summary>
+        private int WriteNow(
+            Resolved r,
+            WVal value,
+            int flags,
+            int? index,
+            string by,
+            out bool sent,
+            out string why
+        )
+        {
+            sent = false;
+            why = "";
             if (r.Item.Length > 0 && r.Item != "v")
                 return ErrInvalidArgument; // items are never written (doc: 1064781)
+            sent = true;
             if (r.Kind == "alarm")
             {
                 Changes++;
@@ -1174,31 +1347,75 @@ namespace CicodeSim.World
                     || el == "valid"
                 )
             )
+            {
+                why = "a local variable has no such element";
                 return ErrInvalidArgument;
+            }
             if (el == "valid" || el == "status")
-                return ErrInvalidArgument;
+            {
+                why = "the element is read only";
+                return ErrReadOnly;
+            }
             if (el == "overridemode")
+            {
+                why = "outside 0..4";
                 return SetOverrideMode(st, value, by);
+            }
             if (el == "controlmode")
             {
                 long? n = AsInt(value);
                 if (n == null || (n.Value != 0 && n.Value != 1))
-                    return ErrInvalidArgument;
+                {
+                    why = "outside 0..1";
+                    return ErrOutOfRange;
+                }
                 TouchScalar(st, st.ControlMode, RawVal.Int(n.Value), null, by, "controlmode");
                 return 0;
             }
             if ((el.Length == 0 || el == "field") && st.ControlMode.L != 0)
-                return ErrInvalidArgument; // control inhibit (doc: 1064782)
+            {
+                why = "the tag is in control inhibit mode";
+                return ErrReadOnly; // (doc: 1064782)
+            }
             if (el == "override" && st.OverrideMode.L == 4)
-                return ErrInvalidArgument; // dynamic override (doc: 1064783)
+            {
+                why = "the tag is in dynamic override mode";
+                return ErrReadOnly; // (doc: 1064783)
+            }
             int err = RawFrom(defn, value, (flags & TaskFlags.ScaleCheck) != 0, out RawVal raw);
-            if (err != 0)
+            if (err == ErrOutOfRange)
+            {
+                var (lo, hi) = defn.CheckRange();
+                why = "outside " + FloatText.Shortest(lo) + ".." + FloatText.Shortest(hi);
+                if (ShowsAtOnce(defn, el, flags) && !defn.Scaled && ToNumber(value, out Num n) == 0)
+                {
+                    var (tlo, thi) = defn.TypeRange();
+                    sent = !(n.Lt(tlo) || n.Gt(thi));
+                }
                 return err;
+            }
+            if (err != 0)
+            {
+                sent = !ShowsAtOnce(defn, el, flags);
+                why = "not a number";
+                return ErrInvalidConversion;
+            }
             if (defn.Dims.Length > 0)
             {
                 int i = idx ?? 0;
                 if (i < 0 || i >= defn.Size)
+                {
+                    // the client's own subscription checks the index before the write is sent; a
+                    // local variable's answer comes back like a server's
+                    sent = defn.Kind == TagDef.Local;
+                    why = "index " + i.ToString(CultureInfo.InvariantCulture) + " is outside the array";
                     return ErrArrayOverrun;
+                }
+            }
+            if (st.Shown != null)
+            {
+                _shown--;
+                st.Shown = null; // the client shows this newer value
             }
             if (el == "override")
                 return Store(st, st.Override, raw, Quality.QualityGood, idx, by, "override");
@@ -1422,7 +1639,7 @@ namespace CicodeSim.World
         {
             long? n = AsInt(value);
             if (n == null || n.Value < 0 || n.Value > 4)
-                return ErrInvalidArgument;
+                return ErrOutOfRange;
             Changes++;
             ulong ts = Clock.NowFiletime();
             if (n.Value == 1)

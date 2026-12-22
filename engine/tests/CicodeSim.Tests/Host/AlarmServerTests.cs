@@ -144,7 +144,7 @@ namespace CicodeSim.Tests.Host
                     sim.World.Alarms.HardwareAlarms.Find(x => x.Code == bad.Error && x.Name == "Cicode")
                 );
                 Assert.NotNull(hw);
-                Assert.Equal("_PltLineStyleGet", hw!.Page); // no built-in failed: the function
+                Assert.Equal(("", "_PltLineStyleGet"), (hw!.Page, hw.ErrDesc)); // no built-in failed
                 Assert.True(sim.Invoke(() => hw.St.On && !hw.St.Ack && hw.St.InList));
                 Assert.True(sim.Invoke(() => sim.World.Alarms.Generation) > g0);
                 // the same error again counts up, no second alarm

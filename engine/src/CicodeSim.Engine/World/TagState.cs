@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CicodeSim.Values;
+using CicodeSim.Vm;
 
 namespace CicodeSim.World
 {
@@ -278,6 +279,9 @@ namespace CicodeSim.World
         /// every write but the user's own (by "user") is ignored, the value kept.</summary>
         public bool Locked;
 
+        /// <summary>The value writes on their way to a refusal show this client's code, null none.</summary>
+        internal LocalWrite? Shown;
+
         internal TagState(TagDef defn, ulong ts, ulong q)
         {
             Defn = defn;
@@ -289,6 +293,45 @@ namespace CicodeSim.World
             ControlMode = new TagElem(RawKind.Int, 0, Quality.QualityGood, 0);
             Status = new TagElem(RawKind.Int, 0, Quality.QualityGood, 0);
         }
+    }
+
+    /// <summary>A value Cicode wrote that the tag's server will refuse: the client shows it until
+    /// the last such write came back.</summary>
+    internal sealed class LocalWrite
+    {
+        public Value Value;
+        public int Index;
+        public int Pending;
+    }
+
+    /// <summary>A write of Cicode that was refused: by the client, the tag's server or a local
+    /// variable.</summary>
+    public sealed class TagWriteFailure
+    {
+        /// <summary>'Tag' or 'Tag.element', as the hardware alarm names it.</summary>
+        public string Name { get; }
+        public int Code { get; }
+
+        /// <summary>The written value as text (a string quoted).</summary>
+        public string Value { get; }
+
+        /// <summary>Why, in words: "outside 0..100".</summary>
+        public string Why { get; }
+
+        /// <summary>The task that wrote, null without one.</summary>
+        public CicodeTask? Task { get; }
+
+        internal TagWriteFailure(string name, int code, string value, string why, CicodeTask? task)
+        {
+            Name = name;
+            Code = code;
+            Value = value;
+            Why = why;
+            Task = task;
+        }
+
+        public override string ToString() =>
+            Name + " = " + Value + " was refused" + (Why.Length > 0 ? ": " + Why : "");
     }
 
     /// <summary>What a listener hears: the serial, the tag, who changed it and its new value

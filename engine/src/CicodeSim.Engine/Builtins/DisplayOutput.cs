@@ -59,7 +59,7 @@ namespace CicodeSim.Builtins
             uint bgOff = a.Count > 5 && !a[5].IsNothing ? (uint)A.I(a[5]) : bgOn;
             int hnd = D(h).MakeFont(A.S(a.Get(0)), (int)A.I(a.Get(1)), fgOn, bgOn, fgOff, bgOff);
             if (hnd < 0)
-                h.Note(t, "hardware alarm 274: DspFont: no free font");
+                h.RaiseHardware(t.Vm, 274, "DspFont", "no free font", SimHost.AnimationDevice);
             return W.I(hnd);
         }
 
@@ -1666,9 +1666,10 @@ namespace CicodeSim.Builtins
 
         [Builtin(
             "DspStatus",
+            Status = BuiltinStatus.Partial,
             Doc = "1104730",
             Errors = "274 no window, an AN of 32000+ or the object not found (returned)",
-            Notes = "Turns the AN's animation on / off in the runtime (the object's call): not modelled, 0."
+            Notes = "The arguments are checked; graying the object while its communication fails is not simulated: 0."
         )]
         private static Value DspStatus(SimHost h, CicodeTask t, ArgList a)
         {
@@ -1678,6 +1679,7 @@ namespace CicodeSim.Builtins
             var w = DisplayWindows.Current(h, t);
             if (w == null || (ushort)an >= 32000 || w.Page?.Get(an) == null)
                 return W.I(274);
+            h.NoteStub(t, "DspStatus", a, W.I(0));
             return W.I(0);
         }
 
@@ -1976,7 +1978,7 @@ namespace CicodeSim.Builtins
             {
                 font = D(h).MakeFont("", 0, 0x142b41, 0xff000000, 0x142b41, 0xff000000);
                 if (font < 0)
-                    h.Note(t, "hardware alarm 274: _DspFixedWidthText: no free font");
+                    h.RaiseHardware(t.Vm, 274, "_DspFixedWidthText", "no free font", SimHost.AnimationDevice);
             }
             string text = width != 0 ? A.S(a.Get(1)) : "";
             return W.I(Text(h, t, an, font, text, width, A.Short(Arg(a, 4, 0)), 1, true));
