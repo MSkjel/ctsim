@@ -253,35 +253,44 @@ namespace CicodeSim.Compiler.Semantics
                 }
             }
 
+            /// <summary>An expression in source order. A chain that leans to the left (a + b + c
+            /// ...) is walked in a loop: its length has no limit, the stack has one.</summary>
             public void Expr(Expr? e)
             {
-                if (e != null)
-                    _visit?.Invoke(e);
-                switch (e)
+                if (e == null)
+                    return;
+                List<Expr>? spine = null;
+                for (Expr? left = Left(e); left != null; left = Left(e))
                 {
-                    case Call c:
-                        Call(c);
-                        break;
-                    case Unary u:
-                        Expr(u.Operand);
-                        break;
-                    case Binary b:
-                        Expr(b.Left);
-                        Expr(b.Right);
-                        break;
-                    case Index ix:
-                        Expr(ix.Base);
-                        foreach (var k in ix.Indices)
-                            Expr(k);
-                        break;
-                    case Format f:
-                        Expr(f.Operand);
-                        break;
-                    case Range r:
-                        Expr(r.Operand);
-                        break;
+                    _visit?.Invoke(e);
+                    (spine ??= new List<Expr>()).Add(e);
+                    e = left;
                 }
+                _visit?.Invoke(e);
+                if (e is Call c)
+                    Call(c);
+                else if (e is Unary u)
+                    Expr(u.Operand);
+                if (spine == null)
+                    return;
+                for (int k = spine.Count - 1; k >= 0; k--)
+                    if (spine[k] is Binary b)
+                        Expr(b.Right);
+                    else if (spine[k] is Index ix)
+                        foreach (var i in ix.Indices)
+                            Expr(i);
             }
+
+            /// <summary>The part of an expression written before the rest of it, null when it has none.</summary>
+            private static Expr? Left(Expr e) =>
+                e switch
+                {
+                    Binary b => b.Left,
+                    Index ix => ix.Base,
+                    Format f => f.Operand,
+                    Range r => r.Operand,
+                    _ => null,
+                };
 
             private void Call(Call c)
             {

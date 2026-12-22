@@ -16,10 +16,11 @@ namespace CicodeSim.Host
             "ctsim serve --project <dir> [--id id] [--root name] [--rdb file] [--compile changed|all|none]\n"
             + "            [--start iso] [--clock run|paused] [--speed x] [--step seconds] [--scan ms] [--trace file]\n"
             + "            [--startup function|auto] [--tz zone] [--discovery dir] [--log]\n"
-            + "            [--simulate-undefined] [--seed-trend-history]\n"
+            + "            [--private] [--exit-when-idle seconds]\n"
+            + "            [--simulate-undefined]\n"
             + "            [--dll off|ask|on] [--sql off|ask|on] [--dll-allow path]... [--sql-allow database]...\n"
             + "            [--dll-timeout seconds] [--install folder] [--map from>to]...\n"
-            + "ctsim dap --project <dir> (the same options)";
+            + "ctsim dap --project <dir> (the same options but --private and --exit-when-idle)";
 
         /// <summary>The install request of --install / --map over the environment's.</summary>
         internal static CicodeSim.Project.InstallSpec InstallRequest(string? folder, List<string> maps)
@@ -57,7 +58,6 @@ namespace CicodeSim.Host
             bool log = TakeFlag(args, "--log");
             var o = new SimulationOptions();
             o.SimulateUndefined = TakeFlag(args, "--simulate-undefined");
-            o.SeedTrendHistory = TakeFlag(args, "--seed-trend-history");
             string? dllMode = CliArgs.TakeOption(args, "--dll"),
                 sqlMode = CliArgs.TakeOption(args, "--sql");
             for (
@@ -85,6 +85,8 @@ namespace CicodeSim.Host
             o.TracePath = CliArgs.TakeOption(args, "--trace");
             o.Startup = CliArgs.TakeOption(args, "--startup");
             string? tz = CliArgs.TakeOption(args, "--tz");
+            bool isPrivate = TakeFlag(args, "--private");
+            string? idleText = CliArgs.TakeOption(args, "--exit-when-idle");
             string? installFolder = CliArgs.TakeOption(args, "--install");
             var mapTexts = new List<string>();
             for (
@@ -124,6 +126,36 @@ namespace CicodeSim.Host
                     return 2;
                 }
                 o.DllTimeoutSeconds = secs;
+            }
+            if (dap && (isPrivate || idleText != null))
+            {
+                Console.Error.WriteLine("--private and --exit-when-idle are for ctsim serve");
+                return 2;
+            }
+            double idleSeconds = 0;
+            if (
+                idleText != null
+                && !(
+                    double.TryParse(
+                        idleText,
+                        NumberStyles.Float,
+                        CultureInfo.InvariantCulture,
+                        out idleSeconds
+                    )
+                    && idleSeconds > 0
+                    && idleSeconds <= 1e6
+                )
+            )
+            {
+                Console.Error.WriteLine("--exit-when-idle takes seconds above 0: " + idleText);
+                return 2;
+            }
+            // looked up before the project loads: a parent that ends meanwhile is still known
+            using var parent = isPrivate || idleText != null ? ParentProcess.Find() : null;
+            if (isPrivate && parent == null)
+            {
+                Console.Error.WriteLine("ctsim serve: --private: the program that started it has ended");
+                return 1;
             }
             if (id != null && !ValidId(id))
             {
@@ -248,6 +280,7 @@ namespace CicodeSim.Host
                 // message, never an unhandled exception
                 bool plain =
                     e is IOException
+                    || e is CicodeSim.Compiled.RdbError
                     || e is ArgumentException
                     || e is NotSupportedException
                     || e is FormatException
@@ -293,7 +326,7 @@ namespace CicodeSim.Host
                 sim.Start();
                 try
                 {
-                    server.Listen(discovery);
+                    server.Listen(discovery, isPrivate ? parent!.Id : (int?)null);
                 }
                 catch (Exception e)
                 {
@@ -311,7 +344,21 @@ namespace CicodeSim.Host
                     server.AddConnection(dapIn!, dapOut!, "stdio", stdio: true);
                 else
                     WriteReady(server, sim);
-                done.Wait();
+                using (
+                    isPrivate || idleText != null
+                        ? new IdleExit(
+                            server,
+                            parent,
+                            idleText != null ? TimeSpan.FromSeconds(idleSeconds) : (TimeSpan?)null,
+                            why =>
+                            {
+                                reason = why;
+                                done.Set();
+                            }
+                        )
+                        : null
+                )
+                    done.Wait();
                 if (log)
                     Console.Error.WriteLine("ctsim: ending (" + reason + ")");
             }

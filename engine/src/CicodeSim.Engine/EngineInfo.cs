@@ -11,9 +11,10 @@ namespace CicodeSim
 
         /// <summary>
         /// The protocol revision. Raised by one whenever the server gains something a client may
-        /// rely on.
+        /// rely on, or changes what one relies on; PROTOCOL.md 'Versions' says what each
+        /// revision brought.
         /// </summary>
-        public const int ProtocolRevision = 31;
+        public const int ProtocolRevision = 32;
 
         /// <summary>The assembly version ('0.0.1.0').</summary>
         public static string Version => typeof(EngineInfo).Assembly.GetName().Version?.ToString() ?? "0";

@@ -1053,7 +1053,7 @@ namespace CicodeSim.Tests.Page
         }
 
         [Fact]
-        public void SeededTrendHistoryFillsTheSpanBeforeTheStart()
+        public void FilledTrendHistoryHoldsTheFirstKnownValuesAndLeavesTheClock()
         {
             var (a, r) = TrendPage(samples: 100);
             _world.Tags.Set("Tank1_Temp", 42.0);
@@ -1061,15 +1061,59 @@ namespace CicodeSim.Tests.Page
             var p1 = r.State.Objects[30].Trend!.Pens[0];
             Assert.Null(p1.Values[0]); // before the start: no samples
             Assert.NotNull(p1.Values[99]);
-            TrendTags.Of(_world).SeedHistory = true;
-            a.RunScans(1);
+            double now = _world.Clock.Now();
+            long scans = r.Scans;
+            // the last 50 s only
+            var pens = r.FillTrends(50);
+            Assert.Equal(2, pens.Count);
+            Assert.True(pens[0]["filled"].Long > 40, pens[0].ToString());
+            p1 = r.State.Objects[30].Trend!.Pens[0]; // (drawn at once, without a scan)
+            Assert.Null(p1.Values[0]);
+            Assert.NotNull(p1.Values[60]);
+            // the whole span
+            pens = r.FillTrends(null);
+            Assert.Null(pens[0].Get("reason"));
             p1 = r.State.Objects[30].Trend!.Pens[0];
-            Assert.All(p1.Values, v => Assert.NotNull(v)); // the whole span
-            Assert.Equal(p1.Values[99], 42.0);
-            TrendTags.Of(_world).SeedHistory = false;
-            a.RunScans(1);
-            Assert.Null(r.State.Objects[30].Trend!.Pens[0].Values[0]);
+            Assert.All(p1.Values, v => Assert.NotNull(v));
+            Assert.Equal(42.0, p1.Values[99]);
+            Assert.All(r.State.Objects[30].Trend!.Pens[1].Values, v => Assert.Equal(0.0, v));
+            // nothing left to fill, and nothing ran
+            Assert.Equal(0, r.FillTrends(null)[0]["filled"].Long);
+            Assert.Equal(now, _world.Clock.Now());
+            Assert.Equal(scans, r.Scans);
+            // new samples join the filled ones
+            _world.Tags.Set("Tank1_Temp", 50.0);
+            a.RunFor(2.0);
+            p1 = r.State.Objects[30].Trend!.Pens[0];
+            Assert.Equal(50.0, p1.Values[99]);
+            Assert.Equal(42.0, p1.Values[80]);
         }
+
+        [Fact]
+        public void ATrendWhosePastCannotBeToldSaysWhy()
+        {
+            var a = Make();
+            var p = new PageFixture();
+            p.Row("PGTREND", ("AN", 30L), ("PEN1", "NoSuchTrend"), ("PEN2", "TrnExpr"), ("PERIODIC", 1L));
+            var d = Draw.Obj(30, 0x1003, new Rect(0, 0, 100, 50));
+            d.Trend = new TrendInfo { Samples = 10, PixelsPerSample = 10 };
+            Assert.Equal(0, a.Open("TestPage", 0, Draw.Model(d), compiled: p.Build()));
+            var pens = a.Run(0)!.FillTrends(null);
+            Assert.Equal("the project has no trend or tag NoSuchTrend", pens[0]["reason"].Str);
+            Assert.Equal("its expression is not compiled: compile the project", pens[1]["reason"].Str);
+            Assert.All(pens, x => Assert.Equal(0, x["filled"].Long));
+        }
+
+        [Theory]
+        [InlineData("Tank1_Temp * 2", "")]
+        [InlineData("(A + B) / 2 AND (C > 1)", "")]
+        [InlineData("Max(A, Abs (B))", "")]
+        [InlineData("SysTime() / 1000", "SysTime")]
+        [InlineData("A + MyCount (1)", "MyCount")]
+        [InlineData("StrToInt(\"Rand(1)\")", "StrToInt")]
+        [InlineData("A + \"^\"Rand(1)\"", "")]
+        public void TheFunctionThatHidesAnExpressionsPast(string expr, string call) =>
+            Assert.Equal(call, TrendTags.CallIn(expr));
 
         [Fact]
         public void ButtonsCicodeDrewRunTheirFunctionsWhenPressed()

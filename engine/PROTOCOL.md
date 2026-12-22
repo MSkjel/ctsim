@@ -10,16 +10,16 @@ this file.
 ctsim serve --project <dir> [--id id] [--root name] [--rdb file] [--compile changed|all|none]
             [--start iso] [--clock run|paused] [--speed x] [--step seconds] [--scan ms]
             [--trace file] [--startup function|auto] [--tz zone] [--discovery dir] [--log]
-            [--simulate-undefined] [--seed-trend-history]
+            [--simulate-undefined] [--private] [--exit-when-idle seconds]
             [--dll off|ask|on] [--sql off|ask|on] [--dll-allow path]... [--sql-allow database]...
             [--dll-timeout seconds] [--install folder] [--map from>to]...
-ctsim dap   --project <dir> (the same options)
+ctsim dap   --project <dir> (the same options but --private and --exit-when-idle)
 ctsim servers [--discovery dir] [--project dir [--root name]] [--install folder] [--map from>to]...
 ctsim dllhost
 ```
 
-- **serve** listens and prints one line on stdout, then runs until `ctsim/shutdown`, Ctrl+C or the
-  process is killed:
+- **serve** listens and prints one line on stdout, then runs until `ctsim/shutdown`, Ctrl+C, the
+  end `--exit-when-idle` / `--private` give it, or the process is killed:
   `{"event":"ready","id":"14892-ac9427cc","pipe":"\\\\.\\pipe\\ctsim.14892-ac9427cc","transport":"pipe","address":"\\\\.\\pipe\\ctsim.14892-ac9427cc","pid":14892,"discovery":"...\\14892-ac9427cc.json","project":"C:\\...\\ExampleSA","root":"ExampleSA","rootReason":"self","roots":["ExampleSA"],"loadMs":207}`
 - **dap** speaks DAP on stdin / stdout (VS Code's DebugAdapterExecutable). Only DAP frames go to
   stdout; console output goes to stderr. It also listens on its pipe and writes a discovery file,
@@ -41,10 +41,20 @@ Options:
 - `--clock`: `run` (default; follows the wall clock times `--speed`) or `paused`.
 - `--speed` above 0, `--step` seconds above 0, `--scan` whole milliseconds 1 to 3600000.
 - `--log`: every simulation log line on stderr.
-- `--simulate-undefined`, `--seed-trend-history`, `--dll`, `--sql`, `--dll-allow`, `--sql-allow`,
+- `--exit-when-idle <seconds>`: the server ends when no client has been connected for that long,
+  counted from its start too. It also ends once no client is connected and the process that
+  started it is gone. Without it a server stays until it is told to end.
+- `--private`: a server for the process that started it alone (an editor's expression checks). It
+  writes no discovery file (`discovery` in the ready line is `""`), so `servers` never lists it,
+  and it closes a connection of any other process unanswered: that process reads the address from
+  the ready line and connects itself, not through a helper. It ends when that process ends, and
+  `--exit-when-idle` may end it sooner. Windows only.
+- `--simulate-undefined`, `--dll`, `--sql`, `--dll-allow`, `--sql-allow`,
   `--dll-timeout`: start with those `ctsim/options` set.
 - `--install`, `--map`: the install the projects are read from (see [The install](#the-install)).
   An `--install` folder that doesn't exist exits with 1, a `--map` that isn't `from>to` with 2.
+- A file another program holds is waited for up to 1 s. A .ci file that still can't be read is an
+  error of its own (2051, in the load notes with its name and why), and the rest runs.
 - Exit codes: 0 normal end, 1 project couldn't load or pipe couldn't open, 2 bad arguments.
 
 When `dap` can't start the simulation (exit code 1), it keeps its stdio session up so the client
@@ -114,13 +124,14 @@ it), written atomically and removed when the server ends. `<id>` = `<pid>-<8 hex
  "mode": "serve", "project": "C:\\...\\User\\ExampleSA",
  "projectName": "ExampleSA", "root": "ExampleSA", "rootReason": "self", "roots": ["ExampleSA"],
  "user": "C:\\...\\User", "install": "C:\\...", "installation": {INSTALLATION},
- "version": "0.0.1.0", "protocolRevision": 31, "commit": "...", "buildTime": "...", "started": "..."}
+ "version": "0.0.1.0", "protocolRevision": 32, "commit": "...", "buildTime": "...", "started": "..."}
 ```
 
 - `processStart`: the process start time as a UTC FILETIME.
 - An entry is stale when no process has its pid, or that pid's process started more than 1 s
-  away from `processStart` (a reused pid). Listings ignore and delete stale entries and old
-  temporary files.
+  away from `processStart` (a reused pid). Listings ignore stale entries and delete them, with
+  temporary files left behind, but only files of our own: `<id>.json` holding that id and
+  `<id>.json.<32 hex digits>.tmp`. Any other file in the folder stays.
 - `transport` is `pipe` on Windows (current user only), `unix` (a socket path) or `tcp`
   (`127.0.0.1:<port>`, no access control) elsewhere; `address` is what a client connects to.
 
@@ -130,9 +141,22 @@ it), written atomically and removed when the server ends. `<id>` = `<pid>-<8 hex
 `--version --json` gives `{name, version, protocolRevision, commit, buildTime}`. Hello and the
 discovery entry carry the same fields.
 
-`protocolRevision` goes up by one whenever the server gains something a client may rely on. A
-client asks for the revision it needs and won't attach to a server with a lower one (a missing
-field counts as revision 0).
+`--version --json --source <engine folder>` (the folder of `CicodeSim.sln`) adds `current` and
+`changed`: whether the program was built from the source as it is there now, and the files that
+changed, came or went since (`/` paths from that folder). It compares the files' contents, so
+changes not committed count and their times don't matter. A client that runs a build beside its
+source asks this and says "build the engine again" instead of using an old one. A folder without
+`CicodeSim.sln` exits with 2.
+
+`protocolRevision` goes up by one whenever the server gains something a client may rely on or
+changes what one relies on. A client asks for the revision it needs and won't attach to a server
+with a lower one (a missing field counts as revision 0). What each revision brought:
+
+- 32: `serve --private` and `--exit-when-idle`; `ctsim/fillTrendHistory` in place of the option
+  `seedTrendHistory`; checkExpression and checkFunctions follow the files on disk, mark warnings
+  `simulated` and refuse a `project` the simulation doesn't hold; a file that cannot be read has an
+  error of its own (load, reload, openPage 393); the clock reports the speed it reaches;
+  `--version --json --source`.
 
 ## Messages
 
@@ -151,8 +175,8 @@ request gets one response.
 A connection is a **viewer** (any number) when it sends `ctsim/*` requests, or the **debugger**
 (one at a time) when its first request is DAP `initialize`. Anything else first is refused.
 Viewer events go to connections that sent `ctsim/hello`; `ctsim/tagsChanged` goes to every
-connection with subscriptions. A request whose handler fails gets `success: false` and a
-`ctsim/log` error.
+connection with subscriptions. A request that fails gets `success: false` and a `message` for the
+user; a fault of the simulator itself says so there, with the details in a `ctsim/log` error.
 
 ## Requests
 
@@ -173,7 +197,7 @@ Body:
  "unit": [{"name": "ExampleSA", "dir": "..."}],
  "user": "C:\\...\\User", "install": "C:\\...", "installation": {INSTALLATION},
  "functions": 1869, "compile": "changed", "notes": ["..."], "loadMs": 207,
- "server": "ctsim", "version": "0.0.1.0", "protocolRevision": 31, "commit": "...",
+ "server": "ctsim", "version": "0.0.1.0", "protocolRevision": 32, "commit": "...",
  "buildTime": "...", "protocol": "ctsim/0", "id": "14892-ac9427cc",
  "pid": 14892, "mode": "serve", "pipe": "...", "transport": "pipe", "address": "...",
  "clock": {CLOCK}, "debugger": false, "clients": 2, "user": {USER},
@@ -339,7 +363,7 @@ and logged at most once per tag every 10 s. Tag entries carry `"locked": true`. 
 
 ### ctsim/options
 
-`{simulateUndefined?, seedTrendHistory?, foregroundBreak?, foregroundErrorBreak?, dll?, sql?,
+`{simulateUndefined?, foregroundBreak?, foregroundErrorBreak?, dll?, sql?,
 dllAllowed?, sqlAllowed?, dllTimeout?}`
 
 Simulator-only options for the whole simulation. Body: every option's value. Changes go to
@@ -348,8 +372,6 @@ viewers as `ctsim/optionsChanged` (same body). A request with an invalid key cha
 - `simulateUndefined` (default false): setTag on an undefined plain name creates a simulated tag
   that every lookup then finds. Off, undefined names give the runtime's error 424 and bad quality
   (simulated tags keep their values).
-- `seedTrendHistory` (default false): samples before the simulation started, or before a pen's
-  first value, are that first value, so long-span trends show their whole span at once.
 - `foregroundBreak` (default true): the debugger stops page code (expressions, the functions they
   call, page events) like other code, and the simulation waits inside the scan. False gives the
   runtime's rule: foreground code never stops.
@@ -449,8 +471,13 @@ name.
 
 ### ctsim/checkExpression `{text, kind? = "expression", project?}`
 
-Compile a page field's text as the page compiler would, running nothing. `kind`: `expression` or
-`command`. `project`: the page's project (default the simulation's).
+Compile a page field's text as the page compiler would, running nothing. The project is taken as
+its files are now: tags and .ci files changed since the simulation started count, while the
+running program keeps what it was started with (for a changed file that cannot be read, the last text read counts).
+
+`kind`: `expression` or `command`. `project`: the page's project (default the simulation's), by its
+name or its folder's: any project the simulation compiles, so one server checks the pages of the
+root and of every project it includes. Another project fails the request, with the names it holds.
 
 `{"ok": true, "errors": [], "warnings": []}`, or `{"ok": false, "errors": [{"code": 2064, "name":
 "E2064", "message": "Function 'TagRea' not found", "line": 1, "column": 1}], "warnings": []}`. A
@@ -468,7 +495,8 @@ opening quote), in source order:
   AssWin, AssPage, AssPopUp ... through AssVarTags). The name is found as the runtime's lookup
   finds it (`Cluster.Tag`, `Equip.Item`, `Tag.Field`, an array element). For Ass, a `'` literal,
   a dotted name no tag has (an equipment: Ass returns 289) and a trend tag's name are no warning.
-  None while `simulateUndefined` is on.
+  While `simulateUndefined` is on the warning has `"simulated": true`: this simulation stands in
+  for the tag, the project still lacks it.
 - `"kind": "page"`: `the project has no page X (the runtime cannot display it)`, for fixed text
   reaching a page argument: _PageDisplay, _PageGoto, WinNew, WinNewAt, WinNewPinAt,
   PagePushLast, TrnSelect (`pageArg`), also through Include's PageDisplay, PageGoto, PagePopUp,
@@ -485,8 +513,8 @@ at runtime (`"Mix_" + x`) is not followed. Compile time only: nothing runs.
 ### ctsim/checkFunctions `{project?}`
 
 The same page and tag warnings for the Cicode of the functions in the simulation's .ci files: the
-root project and the projects it includes (`project`: that project's files only). Every
-occurrence is reported (a field's check reports each name once); nothing runs.
+root project and the projects it includes (`project`, as in checkExpression: that project's files
+only). Every occurrence is reported (a field's check reports each name once); nothing runs.
 
 ```json
 {"warnings": [{"kind": "page", "name": "Mixing", "message": "the project has no page Mixing (the runtime cannot display it)",
@@ -497,9 +525,8 @@ occurrence is reported (a field's check reports each name once); nothing runs.
 
 `file` is the full path, `line` / `column` 1-based at the literal's opening quote, `project` the
 file's project (Include and the other libraries are among them: filter by it). `errors` are the
-unit's compile errors as the compiler reports them (of `project`, when given). The check reads the
-simulation's compiled unit: after an editor changes a .ci file, `ctsim/reload {file}` makes the next
-check see the change.
+unit's compile errors as the compiler reports them (of `project`, when given). The files
+are read as they are now, as in checkExpression; texts of `ctsim/reload {file, text}` that were not saved count too.
 
 ### ctsim/call `{expr, wait? = true, timeoutMs? = 0, window?}`
 
@@ -527,11 +554,24 @@ requests are still served. `run` ends a step early. `speed` takes `value` > 0. B
 (plus `"moved"` in ms for a step):
 
 ```json
-{"mode": "run", "speed": 1.0, "ms": 3000, "t": 3.0, "time": "...", "start": "...", "stepSize": 0.25}
+{"mode": "run", "speed": 10.0, "reachedSpeed": 9.98, "ms": 3000, "t": 3.0, "time": "...", "start": "...", "stepSize": 0.25}
 ```
 
 Simulated time is whole milliseconds. Running, it follows the wall clock times the speed but
 never passes a waiting task's next wake-up. Paused, time stands still but ready code still runs.
+
+`reachedSpeed` is the speed of the last 3 s, null while paused and in the first second of a speed.
+It is lower than `speed` when the plant has more to do than the computer can: show it then. It is
+higher while the clock catches up and while the startup code runs fast.
+
+Tasks that never sleep: one that only polls (reads the time, tags, equipment and variables, writes
+what they already hold, and goes round with nothing changed) is parked until time moves or
+something changes, and runs at least every 10 ms simulated at any speed. One that calculates has
+the real time that keeping the speed leaves, and at least a short turn every 20 ms simulated; in a
+step it gets as much real time as simulated time passes.
+
+When the server was held up for over 10 s (the computer slept), that time is left out: the log says
+so and the clock goes on from where it was.
 
 ### ctsim/scenario `{action: "load" | "run" | "stop" | "save", path?, scenario?}`
 
@@ -541,7 +581,8 @@ never passes a waiting task's next wake-up. Paused, time stands still but ready 
 - `stop`: cancel it.
 - `save`: the simulation's state as a scenario (clock start = now, window 0's page, every tag
   written since the start with its current value and quality), in the body and, with `path`,
-  written there. Paths inside the unit's project folders are refused.
+  written there whole or not at all (`the scenario was not saved: ...`). Paths inside the unit's
+  project folders are refused.
 
 Bodies: `{"loaded", "steps", "description", "project", "running"}`, `{"stopped": true}`,
 `{"scenario", "tags", "saved"?}`.
@@ -552,7 +593,9 @@ Recompile a saved .ci file (or the unsaved `text`) of the unit and swap the prog
 the new code, running tasks keep theirs, and module and global variables keep their values. If
 the file's declarations keep their shape only that file is compiled, otherwise the whole unit. A
 file with errors leaves the program unchanged, and so does a reload while another source file
-doesn't compile.
+doesn't compile. A file another program holds is waited for up to 1 s; one that still cannot be
+read is an error of its own (`code` 2051, `reason` `X.ci cannot be read (another program has it
+open)`) and the program stays as it was. The next reload reads it again by itself.
 
 Body `{"accepted": true, "file", "compiled": true, "incremental": true, "ms", "errors": []}`; when
 not compiled, `"compiled": false` with a `"reason"` and the file's own `errors` (`[{code, line,
@@ -644,7 +687,9 @@ convenience; the runtime needs the compiled page). `source` says which ran: `rdb
 
 `notes` list how the rows compiled and up to 50 fields that didn't. Failures: 261 not compiled and
 no rows, 265 no Control record, 274 no name, 277 not in the user's area, 318 nested too deeply,
-393 page and .RDB don't match, 517 the window is mid-scan.
+393 the page's compiled file can't be read, 517 the window is mid-scan. For 393 `errorText` names the file and
+why: `X.RDB cannot be read (another program has it open)` or `X.RDB is damaged: compile the project
+again`.
 
 ### ctsim/navigate `{page, window?, how? = "auto", model?, timeoutMs? = 60000, afterStartup? = true}`
 
@@ -667,8 +712,9 @@ back. `model` is kept for the page's display as in openPage.
 ```
 
 `window` is the pane window (-1 if nothing was shown) or the PageDisplay window; `shownIn` lists
-the windows showing the page. A failed PageDisplay or a halted Workspace_ShowContent fails with
-the body.
+the windows showing the page. A `window` that doesn't exist fails before anything runs
+(`no window 40 (0 to 31)`). A failed PageDisplay or a halted Workspace_ShowContent fails with the
+body.
 
 ### ctsim/closePage `{window}`
 
@@ -746,6 +792,32 @@ Write a property of an ActiveX control on the window's page. For ciText.ComboBox
 Writing free text selects a matching row when available. Body
 `{"window", "an", "property", "value", "changed"}`. An empty window, a non-control
 AN, an empty property or missing value fails.
+
+### ctsim/fillTrendHistory `{window? = 0, seconds?}`
+
+Fill the history of the trends the window's page shows, so they start with a full span instead of
+an empty one. The simulator has no trend archive: a pen holds its first known value back over
+`seconds` (default: as far back as its trend shows), as if the plant had stood still before.
+Samples taken since the start stay. Only samples change: the clock does not move or pause and no
+task, alarm, timer or page code runs, so it takes milliseconds.
+
+Send it after `openPage` (or a `ctsim/windowsChanged` that shows another page) and before
+`pageState`: that state has the filled samples. A viewer that has the state already gets them with
+the next `ctsim/pageChanged`. A pen stays filled in every window; later pens and longer spans need
+another request. TrnGetTable reads only what was sampled.
+
+```json
+{"window": 0, "page": "Trends", "filled": 598,
+ "pens": [{"an": 30, "pen": 1, "trend": "Tank_Temp", "filled": 299},
+          {"an": 30, "pen": 2, "trend": "Tank_Level", "filled": 299},
+          {"an": 30, "pen": 3, "trend": "Hours", "filled": 0,
+           "reason": "its expression calls SysTime: what that gave earlier is not known"}]}
+```
+
+`filled` counts the samples shown that were unknown before. `reason` says why a pen was not filled:
+no such trend or tag, an expression that calls a function other than plain maths (its past cannot
+be told without running it), an expression that is not compiled, or no good value yet. A window
+that shows no page fails.
 
 ### ctsim/pageVars `{window}`
 

@@ -82,23 +82,16 @@ namespace CicodeSim.Builtins
         {
             var tt = TrendTags.Of(w);
             double t = w.Clock.TOfFiletime((ulong)ft);
-            // simulator only (ctsim/options seedTrendHistory): the time before the simulation
-            // started (and before the first known value) holds the first known value, so a
-            // trend shows its whole span at once; the runtime shows the trend archive there
-            bool seed = tt.SeedHistory;
-            if (t < 0)
-            {
-                if (!seed)
-                    return null;
-                t = 0;
-            }
-            string? tag = tt.PenTag(trend);
-            return SampleValue(w, tt, tag, tag == null ? tt.Find(trend) : null, t);
+            return SampleValue(w, tt, trend, tt.PenTag(trend), tt.Find(trend), t);
         }
 
+        /// <summary>The value a pen held at simulated time <paramref name="t"/>. Simulator only
+        /// (ctsim/fillTrendHistory): in a filled stretch the time before the first known value
+        /// holds that value; the runtime shows the trend archive there.</summary>
         private static double? SampleValue(
             World.World w,
             TrendTags tt,
+            string pen,
             string? tag,
             TrendTag? trend,
             double t
@@ -106,12 +99,16 @@ namespace CicodeSim.Builtins
         {
             double v;
             ulong q;
+            bool filled = tt.IsFilled(trend?.Name ?? pen, t);
+            if (t < 0 && !filled)
+                return null;
+            t = Math.Max(0, t);
             if (tag != null)
             {
                 var hist = TagHistory.Attach(w);
                 if (
                     !hist.TryValueAt(tag, t, out v, out q)
-                    && !(tt.SeedHistory && hist.TryEarliest(tag, out v, out q))
+                    && !(filled && hist.TryEarliest(tag, out v, out q))
                 )
                     return null;
             }
@@ -121,7 +118,7 @@ namespace CicodeSim.Builtins
                     return null;
                 if (
                     !tt.TrySampleAt(trend.Name, t, out v, out q)
-                    && !(tt.SeedHistory && tt.TryFirstSample(trend.Name, out v, out q))
+                    && !(filled && tt.TryFirstSample(trend.Name, out v, out q))
                 )
                     return null;
             }
@@ -159,8 +156,7 @@ namespace CicodeSim.Builtins
             for (int i = 0; i < n; i++)
             {
                 double at = w.Clock.TOfFiletime((ulong)(end - per * i));
-                if (at >= 0 || tt.SeedHistory)
-                    o[n - 1 - i] = SampleValue(w, tt, tag, trend, Math.Max(0, at));
+                o[n - 1 - i] = SampleValue(w, tt, p.Tag, tag, trend, at);
             }
             return o;
         }

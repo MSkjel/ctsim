@@ -23,6 +23,94 @@ namespace CicodeSim.Vm
             vm.Scheduler = this;
         }
 
+        // ------------------------------------------------------------------ tasks that never sleep
+        /// <summary>A slice that used its whole allowance counts this much of Unslept, one that ended
+        /// in a wait that is over at once (TagRead's turn, Sleep(0)) one.</summary>
+        private const int FullSlice = 100;
+
+        /// <summary>From here on a task is looked at for polling, and is a busy one.</summary>
+        private const int ProbeFrom = 3;
+        internal const int BusyFrom = 3 * FullSlice;
+
+        private readonly List<CicodeTask> _parked = new List<CicodeTask>();
+        private ulong _parkedAt;
+        private long _parkedEffects;
+
+        /// <summary>The loops that only poll (<see cref="LoopProbe"/>), waiting for simulated time to
+        /// move or for something to change: to run them before that would do nothing.</summary>
+        public int Parked => _parked.Count;
+
+        /// <summary>A live task polls without sleeping, a busy one calculates.</summary>
+        public (bool Polls, bool Busy) Sleepless()
+        {
+            bool polls = false,
+                busy = false;
+            foreach (var t in _order)
+                if (!t.Done)
+                {
+                    polls |= t.Poller;
+                    busy |= t.Busy;
+                }
+            return (polls, busy);
+        }
+
+        /// <summary>The host's word on a busy task's turn: the instructions of a short one,
+        /// <see cref="WholeSlice"/>, or 0 = not now (simulated time is behind: the others first).</summary>
+        public Func<CicodeTask, int>? BusyTurn;
+        public const int WholeSlice = -1;
+
+        /// <summary>The last Step held a busy task back.</summary>
+        public bool HeldBusy { get; private set; }
+
+        /// <summary>Real time the busy tasks ran (Stopwatch ticks).</summary>
+        public long BusyTicks { get; private set; }
+
+        private void Unpark()
+        {
+            if (
+                _parked.Count == 0
+                || (Vm.Clock.NowFiletime() == _parkedAt && Vm.Effects == _parkedEffects)
+            )
+                return;
+            foreach (var t in _parked)
+                _queue.AddLast(t);
+            _parked.Clear();
+        }
+
+        /// <summary>After a slice of <paramref name="t"/>: true when it is parked.</summary>
+        private bool AfterSlice(CicodeTask t)
+        {
+            if (t.Polls)
+            {
+                t.Polls = false;
+                t.Poller = true;
+                t.Probe?.AfterSlice(true);
+                t.Unslept = ProbeFrom; // (polling is no calculation)
+                Unpark(); // (what ran since the others were parked may concern them)
+                _parked.Add(t);
+                _parkedAt = Vm.Clock.NowFiletime();
+                _parkedEffects = Vm.Effects;
+                return true;
+            }
+            var w = t.Wait;
+            if (t.State == TaskState.Ready)
+            {
+                t.Unslept = Math.Min(BusyFrom, t.Unslept + FullSlice);
+                t.Probe?.AfterSlice(false);
+            }
+            else if (w != null && w.Poll == null && w.Ready(Vm.Clock))
+                t.Unslept = Math.Min(BusyFrom, t.Unslept + 1);
+            else
+            {
+                t.Unslept = 0;
+                t.Probe = null;
+                t.Poller = false;
+            }
+            if (Vm.Config.ParkPolls && t.Unslept >= ProbeFrom && t.Probe == null && !t.Foreground)
+                t.Probe = new LoopProbe();
+            return false;
+        }
+
         /// <summary>The live tasks in the order they were added.</summary>
         public IReadOnlyList<CicodeTask> All => _order;
 
@@ -168,30 +256,48 @@ namespace CicodeSim.Vm
         public bool Step()
         {
             LastStepped = null;
+            HeldBusy = false;
             Wake();
             LastStepped = null;
-            while (_queue.Count > 0)
+            Unpark();
+            for (var node = _queue.First; node != null; )
             {
-                var t = _queue.First!.Value;
-                _queue.RemoveFirst();
+                var t = node.Value;
+                var next = node.Next;
+                int turn =
+                    t.State == TaskState.Ready && t.Busy && BusyTurn != null ? BusyTurn(t) : WholeSlice;
+                if (turn == 0)
+                {
+                    HeldBusy = true;
+                    node = next;
+                    continue;
+                }
+                _queue.Remove(node);
+                node = next;
                 if (t.State != TaskState.Ready)
                     continue;
                 LastStepped = t;
+                bool busy = t.Busy;
+                long t1 = busy ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 var timed = SliceTimed;
-                if (timed == null)
-                    Vm.RunSlice(t);
-                else
+                var cfg = Vm.Config;
+                int ops = cfg.MaxSliceOps;
+                if (turn > 0)
+                    cfg.MaxSliceOps = turn;
+                long t0 = timed != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                try
                 {
-                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                    try
-                    {
-                        Vm.RunSlice(t);
-                    }
-                    finally
-                    {
-                        timed(t, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
-                    }
+                    Vm.RunSlice(t);
                 }
+                finally
+                {
+                    cfg.MaxSliceOps = ops;
+                    timed?.Invoke(t, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+                }
+                if (busy)
+                    BusyTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1;
+                if (AfterSlice(t))
+                    return true;
                 if (t.State == TaskState.Ready)
                     _queue.AddLast(t);
                 else if (t.Done)

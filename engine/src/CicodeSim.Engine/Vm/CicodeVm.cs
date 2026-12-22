@@ -484,8 +484,33 @@ namespace CicodeSim.Vm
             AssignRef(r, value);
         }
 
+        /// <summary>Counts what may have changed something a polling loop reads (LoopProbe):
+        /// tasks that are not probed by the slice, a probed one by what it does.</summary>
+        public long Effects { get; private set; }
+
+        /// <summary>Something outside the tasks changed (a client's command).</summary>
+        public void Affect() => Effects++;
+
+        private bool[]? _reads;
+
+        /// <summary>A built-in a polling loop may call.</summary>
+        private bool OnlyReads(int idx)
+        {
+            if (_reads == null)
+            {
+                var names = new HashSet<string>(LoopProbe.Reads, StringComparer.OrdinalIgnoreCase);
+                var r = new bool[_ret.Length];
+                for (int k = 0; k < r.Length; k++)
+                    r[k] = names.Contains(Table.Name(k));
+                _reads = r;
+            }
+            return idx >= 0 && idx < _reads.Length && _reads[idx];
+        }
+
         public void AssignRef(Ref r, Value value)
         {
+            if (!(r is StackRef))
+                Effects++;
             if (r is StackRef sr)
             {
                 Value old = sr.Get();
@@ -642,6 +667,8 @@ namespace CicodeSim.Vm
                 y = qts != 0 ? qts : now;
                 qts = x > y ? x : y;
             }
+            if (task.Probe != null && !OnlyReads(idx))
+                Effects++;
             var bi = Builtins;
             if (bi == null)
             {
@@ -987,6 +1014,8 @@ namespace CicodeSim.Vm
         /// <summary>Store (0x03): write a tag.</summary>
         internal void Store(CicodeTask task, TagRef r, Value v, long? index, bool ok)
         {
+            var changes = Tags as ITagChanges;
+            long before = changes?.Changes ?? 0;
             int oe = task.OpError;
             if (oe == Errors.Range && task.ScaleCheck)
             {
@@ -1011,6 +1040,8 @@ namespace CicodeSim.Vm
                 }
                 task.OpError = 0;
             }
+            if (changes == null || changes.Changes != before)
+                Effects++;
         }
 
         /// <summary>StoreCodeVar (0x3d): skipped while an op error is pending; the value and its
@@ -1021,7 +1052,10 @@ namespace CicodeSim.Vm
             {
                 Value d = v.T == Types.Variant ? Value.Deref(v) : v;
                 var rec = Recorder;
-                Value old = rec != null ? sl.Get(idx, out _) : default;
+                var probe = task.Probe;
+                bool look = rec != null || (probe != null && !probe.Resting);
+                Value old = look ? sl.Get(idx, out _) : default;
+                var (oldQ, oldTs, oldVts) = (sl.Q, sl.Ts, sl.Vts);
                 int e = sl.Set(idx, d);
                 task.OpError = e;
                 if (e == 0)
@@ -1031,6 +1065,17 @@ namespace CicodeSim.Vm
                     sl.Vts = d.Vts;
                     sl.Qts = d.Qts;
                     rec?.CodeVar(task, sl, idx, old, sl.Get(idx, out _));
+                    if (
+                        probe != null
+                        && !(
+                            look
+                            && oldQ == sl.Q
+                            && oldTs == sl.Ts
+                            && oldVts == sl.Vts
+                            && LoopProbe.Same(old, sl.Get(idx, out _))
+                        )
+                    )
+                        Effects++;
                 }
                 else
                 {

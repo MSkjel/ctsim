@@ -172,8 +172,24 @@ namespace CicodeSim.World
             _world = w;
         }
 
-        /// <summary>Simulator only: seed trend history back to the start.</summary>
-        public bool SeedHistory;
+        /// <summary>Simulator only: per trend (or plain tag a pen names) the simulated time its
+        /// history is filled back to (seconds, below 0: before the simulation started).</summary>
+        private readonly Dictionary<string, double> _filled = new Dictionary<string, double>(
+            StringComparer.Ordinal
+        );
+
+        /// <summary>Fill the history of <paramref name="trend"/> back to <paramref name="from"/>
+        /// (ctsim/fillTrendHistory): where nothing is known, it holds its first known value, as if
+        /// the plant had stood still before.</summary>
+        public void Fill(string trend, double from)
+        {
+            string k = Key(trend);
+            if (!_filled.TryGetValue(k, out double had) || from < had)
+                _filled[k] = from;
+        }
+
+        public bool IsFilled(string trend, double t) =>
+            _filled.Count > 0 && _filled.TryGetValue(Key(trend), out double from) && t >= from;
 
         /// <summary>The trend tags of <paramref name="w"/> (read at the first use).</summary>
         public static TrendTags Of(World w) => All.GetValue(w, x => new TrendTags(x));
@@ -376,6 +392,77 @@ namespace CicodeSim.World
 
         private static bool IsNameChar(char c) => IsNameStart(c) || (c >= '0' && c <= '9') || c == '.';
 
+        /// <summary>Words that may stand before a '(' without being a function, and the functions
+        /// whose result follows from their arguments alone.</summary>
+        private static readonly HashSet<string> NoHistory = new HashSet<string>(
+            StringComparer.OrdinalIgnoreCase
+        )
+        {
+            "AND",
+            "OR",
+            "NOT",
+            "MOD",
+            "BITAND",
+            "BITOR",
+            "BITXOR",
+            "Abs",
+            "ArcCos",
+            "ArcSin",
+            "ArcTan",
+            "Cos",
+            "DegToRad",
+            "Exp",
+            "Ln",
+            "Log",
+            "Max",
+            "Min",
+            "Pi",
+            "Pow",
+            "RadToDeg",
+            "Round",
+            "Sign",
+            "Sin",
+            "Sqrt",
+            "Tan",
+        };
+
+        /// <summary>The first function an expression calls whose result may depend on more than
+        /// its arguments (the time, a count, Cicode of the project), or which does something; ""
+        /// when none: the expression is then steady while its tags are.</summary>
+        public static string CallIn(string expr)
+        {
+            int i = 0;
+            while (i < expr.Length)
+            {
+                char c = expr[i];
+                if (c == '"')
+                {
+                    for (i++; i < expr.Length && expr[i] != '"'; i++)
+                        if (expr[i] == '^')
+                            i++;
+                    i++;
+                }
+                else if (IsNameChar(c))
+                {
+                    int s = i;
+                    while (i < expr.Length && IsNameChar(expr[i]))
+                        i++;
+                    int e = i;
+                    while (i < expr.Length && char.IsWhiteSpace(expr[i]))
+                        i++;
+                    if (i < expr.Length && expr[i] == '(' && IsNameStart(expr[s]))
+                    {
+                        string name = expr.Substring(s, e - s);
+                        if (!NoHistory.Contains(name))
+                            return name;
+                    }
+                }
+                else
+                    i++;
+            }
+            return "";
+        }
+
         /// <summary>The names an expression contains (letters, digits, '_' and '.'; a string
         /// literal skipped), each also without its '.Field' / '.Item' tail.</summary>
         public static IEnumerable<string> Names(string expr)
@@ -450,7 +537,7 @@ namespace CicodeSim.World
 
         public bool IsSampled(string trend) => _samples.ContainsKey(Key(trend));
 
-        /// <summary>The first sample of an expression trend (see <see cref="SeedHistory"/>);
+        /// <summary>The first sample of an expression trend (what <see cref="Fill"/> holds);
         /// false when it has none yet.</summary>
         public bool TryFirstSample(string trend, out double value, out ulong quality)
         {

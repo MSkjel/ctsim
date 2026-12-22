@@ -252,6 +252,8 @@ namespace CicodeSim.Sim
                 case 517:
                     return "a page cannot be changed from its own window's scan (an expression or Cicode object of the page "
                         + "itself)";
+                case 393:
+                    return _animator?.Unreadable ?? "";
                 default:
                     return "error " + err.ToString(CultureInfo.InvariantCulture);
             }
@@ -265,8 +267,12 @@ namespace CicodeSim.Sim
                 {
                     string? user = _sim.UserDir.Length > 0 ? _sim.UserDir : null;
                     var unit = Units.ForProject(_sim.World.Unit.RootDir, user).Compile();
+                    var tags = TagTable.For(unit);
+                    // one that misses a file it could not read is made again next time
+                    if (unit.NotRead.Count > 0)
+                        return (unit, tags);
                     _unit = unit;
-                    _tags = TagTable.For(unit);
+                    _tags = tags;
                 }
                 return (_unit, _tags);
             }
@@ -490,14 +496,7 @@ namespace CicodeSim.Sim
             }
             else
                 n = window.Value;
-            var w = Display.Get(n)
-                ?? throw new ArgumentException(
-                    "no window "
-                        + n.ToString(CultureInfo.InvariantCulture)
-                        + " (0 to "
-                        + (Display.Windows.Length - 1).ToString(CultureInfo.InvariantCulture)
-                        + ")"
-                );
+            var w = WindowAt(n);
             bool fresh = !w.Open;
             if (fresh)
             {
@@ -573,12 +572,22 @@ namespace CicodeSim.Sim
             return false;
         }
 
+        /// <summary>The window of a request's number; an ArgumentException that says which there are.</summary>
+        public Window WindowAt(int n) =>
+            Display.Get(n)
+            ?? throw new ArgumentException(
+                "no window "
+                    + n.ToString(CultureInfo.InvariantCulture)
+                    + " (0 to "
+                    + (Display.Windows.Length - 1).ToString(CultureInfo.InvariantCulture)
+                    + ")"
+            );
+
         /// <summary>Show a page the way Cicode's PageDisplay does.</summary>
         public JsonValue ShowAsCicode(string name, int window)
         {
             var a = EnsureAnimator();
-            var w = Display.Get(window)
-                ?? throw new ArgumentException("no window " + window.ToString(CultureInfo.InvariantCulture));
+            var w = WindowAt(window);
             bool fresh = !w.Open;
             if (fresh)
             {
@@ -622,7 +631,7 @@ namespace CicodeSim.Sim
         }
 
         /// <summary>The text of a page open error (Animator.Open's codes).</summary>
-        public static string OpenError(int err) =>
+        internal string OpenError(int err) =>
             err switch
             {
                 261 => "the page is not compiled and has no rows (no .RDB, no pg*.DBF rows)",
@@ -630,7 +639,7 @@ namespace CicodeSim.Sim
                 274 => "no page name",
                 277 => "the page is not in the user's area",
                 318 => "page changes nested too deeply",
-                393 => "the page and its compiled file do not match",
+                393 => _animator?.Unreadable ?? "",
                 517 => "the window is in its own scan",
                 _ => CicodeSim.Vm.Errors.Text(err),
             };
@@ -673,6 +682,28 @@ namespace CicodeSim.Sim
             b.Set("serial", JsonValue.Of(0));
             b.Set("flashOn", JsonValue.Of(Display.FlashPhase == 0));
             b.Set("objects", JsonValue.NewArray());
+            return b;
+        }
+
+        /// <summary>ctsim/fillTrendHistory (PageRun.FillTrends): {window, page, filled, pens}.</summary>
+        public JsonValue FillTrendHistory(int window, double? seconds)
+        {
+            var w = WindowAt(window);
+            var run = _animator?.Run(window);
+            if (run == null || w.Page == null)
+                throw new ArgumentException(
+                    "window " + window.ToString(CultureInfo.InvariantCulture) + " shows no page"
+                );
+            var pens = run.FillTrends(seconds);
+            DrainLogs();
+            long filled = 0;
+            foreach (var p in pens)
+                filled += p["filled"].Long;
+            var b = JsonValue.NewObject();
+            b.Set("window", JsonValue.Of(window));
+            b.Set("page", w.Page.Name);
+            b.Set("filled", JsonValue.Of(filled));
+            b.Set("pens", JsonValue.Array(pens));
             return b;
         }
 

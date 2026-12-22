@@ -71,11 +71,20 @@ namespace CicodeSim.Page
                     _trends[k] = (code, per);
                 }
             }
-            catch (Exception e) when (e is RdbError || e is IOException)
+            catch (RdbError e)
             {
-                _a.LogLine("_TREND.RDB: " + e.Message);
+                _a.LogLine(e.Message);
                 _rdb = null;
             }
+        }
+
+        /// <summary>Whether an expression trend's compiled code is there to sample it with.</summary>
+        public bool CanSample(TrendTag trend)
+        {
+            Load();
+            return _rdb != null
+                && _trends.TryGetValue(CitectText.Lower(trend.Name), out var e)
+                && e.code != null;
         }
 
         /// <summary>Sample the trend a pen names from now on, when it is an expression trend

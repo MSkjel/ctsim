@@ -212,5 +212,103 @@ namespace CicodeSim.Project
                 return null;
             }
         }
+
+        /// <summary>How long a file another program holds is waited for (an editor saving it, a
+        /// virus scan, a backup), and how often it is tried meanwhile (real ms).</summary>
+        private const int HeldWaitMs = 1000,
+            HeldPollMs = 50;
+
+        /// <summary>A project file open for reading, whoever else reads or writes it. One held
+        /// against readers is waited for (<see cref="HeldWaitMs"/>); then the error is thrown
+        /// (<see cref="WhyNotRead"/> says it in words).</summary>
+        public static FileStream OpenShared(string path, int buffer = 4096) => Open(path, buffer, HeldWaitMs);
+
+        /// <summary>Whether a file can be read now, after the same wait when <paramref name="wait"/>.</summary>
+        public static bool CanRead(string path, bool wait = false)
+        {
+            try
+            {
+                using (Open(path, 1, wait ? HeldWaitMs : 0))
+                    return true;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        private static FileStream Open(string path, int buffer, int waitMs)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    return new FileStream(
+                        path,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete,
+                        buffer
+                    );
+                }
+                catch (IOException e) when (IsHeld(e) && sw.ElapsedMilliseconds < waitMs)
+                {
+                    System.Threading.Thread.Sleep(HeldPollMs);
+                }
+            }
+        }
+
+        /// <summary>The bytes of a project file (<see cref="OpenShared"/>).</summary>
+        public static byte[] ReadShared(string path)
+        {
+            using var f = OpenShared(path);
+            var b = new byte[f.Length];
+            int got = 0;
+            while (got < b.Length)
+            {
+                int k = f.Read(b, got, b.Length - got);
+                if (k <= 0)
+                    break;
+                got += k;
+            }
+            if (got < b.Length)
+                Array.Resize(ref b, got);
+            return b;
+        }
+
+        /// <summary>Write a text file (UTF-8) whole or not at all: beside it first ('&lt;name&gt;.&lt;32 hex
+        /// digits&gt;.tmp'), then in its place in one move. A failure leaves the file as it was.</summary>
+        public static void WriteWhole(string path, string text)
+        {
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, text, new System.Text.UTF8Encoding(false));
+                if (File.Exists(path))
+                    File.Replace(tmp, path, null);
+                else
+                    File.Move(tmp, path);
+            }
+            catch (Exception)
+            {
+                try
+                {
+                    File.Delete(tmp);
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+                throw;
+            }
+        }
+
+        /// <summary>ERROR_SHARING_VIOLATION or ERROR_LOCK_VIOLATION.</summary>
+        private static bool IsHeld(IOException e) => (e.HResult & 0xFFFF) is 32 or 33;
+
+        /// <summary>Why a file could not be read, for a message.</summary>
+        public static string WhyNotRead(Exception e) =>
+            e is IOException io && IsHeld(io) ? "another program has it open"
+            : e is UnauthorizedAccessException ? "access is denied"
+            : e is FileNotFoundException || e is DirectoryNotFoundException ? "it does not exist"
+            : e.Message;
     }
 }

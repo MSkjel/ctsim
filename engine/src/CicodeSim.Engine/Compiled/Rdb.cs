@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using CicodeSim.Project;
 using CicodeSim.Values;
 
 namespace CicodeSim.Compiled
@@ -8,8 +9,8 @@ namespace CicodeSim.Compiled
     /// <summary>The file is not a readable RDB.</summary>
     public sealed class RdbError : Exception
     {
-        public RdbError(string message)
-            : base(message) { }
+        public RdbError(string message, Exception? inner = null)
+            : base(message, inner) { }
     }
 
     public sealed class FieldDesc
@@ -114,7 +115,31 @@ namespace CicodeSim.Compiled
             return f;
         }
 
-        public static RdbFile Open(string path) => FromBytes(File.ReadAllBytes(path), path);
+        public static RdbFile Open(string path) => Read(path, f => f);
+
+        /// <summary>What <paramref name="use"/> makes of a compiled file. One that cannot be read,
+        /// or holds what no compiler wrote, is an RdbError whose message says so to a user.</summary>
+        public static T Read<T>(string path, Func<RdbFile, T> use)
+        {
+            string name = System.IO.Path.GetFileName(path);
+            byte[] data;
+            try
+            {
+                data = WinPath.ReadShared(path);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                throw new RdbError(name + " cannot be read (" + WinPath.WhyNotRead(e) + ")", e);
+            }
+            try
+            {
+                return use(FromBytes(data, path));
+            }
+            catch (Exception e) when (!(e is OutOfMemoryException))
+            {
+                throw new RdbError(name + " is damaged: compile the project again", e);
+            }
+        }
 
         private static string Latin1Z(byte[] b, int start, int max)
         {
@@ -405,7 +430,7 @@ namespace CicodeSim.Compiled
         /// <summary>_LIBRARY.RDB as a Program: every Library record with its code, argument
         /// chars, result type, MINPARAM, file name, DEBUG locals; Index = the record number (the
         /// _FUNCSYM.DBF OP_CODE).</summary>
-        public static Program LoadLibrary(string path) => LibraryFromRdb(RdbFile.Open(path));
+        public static Program LoadLibrary(string path) => RdbFile.Read(path, LibraryFromRdb);
 
         public static Program LibraryFromRdb(RdbFile f)
         {
@@ -458,7 +483,7 @@ namespace CicodeSim.Compiled
         /// <summary>A page .RDB as a PageCode: every table's records, each type 15 (expression)
         /// / 16 (command) field that points at code as a PageBlock with the record's AN, and the
         /// page's own pools.</summary>
-        public static PageCode LoadPage(string path) => PageFromRdb(RdbFile.Open(path));
+        public static PageCode LoadPage(string path) => RdbFile.Read(path, PageFromRdb);
 
         public static PageCode PageFromRdb(RdbFile f)
         {

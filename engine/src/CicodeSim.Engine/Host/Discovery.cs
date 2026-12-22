@@ -313,24 +313,7 @@ namespace CicodeSim.Host
             string dir = folder ?? Folder;
             Directory.CreateDirectory(dir);
             string path = PathOf(e.Id, dir);
-            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(tmp, e.ToJson().DumpSpaced() + "\n", new UTF8Encoding(false));
-            try
-            {
-                if (File.Exists(path))
-                    File.Replace(tmp, path, null);
-                else
-                    File.Move(tmp, path);
-            }
-            catch (Exception)
-            {
-                try
-                {
-                    File.Delete(tmp);
-                }
-                catch (Exception) { }
-                throw;
-            }
+            CicodeSim.Project.WinPath.WriteWhole(path, e.ToJson().DumpSpaced() + "\n");
             return path;
         }
 
@@ -344,9 +327,13 @@ namespace CicodeSim.Host
             catch (Exception) { }
         }
 
+        /// <summary>The temporary file of an entry (WinPath.WriteWhole): '&lt;id&gt;.json.&lt;32 hex digits&gt;.tmp'.</summary>
+        private static readonly System.Text.RegularExpressions.Regex EntryTemp =
+            new System.Text.RegularExpressions.Regex(@"^[A-Za-z0-9_.-]+\.json\.[0-9a-f]{32}\.tmp$");
+
         /// <summary>The live servers, oldest first. Stale entries (a dead process, a reused
-        /// pid), files that are no entry and temporary files older than a minute are deleted
-        /// when <paramref name="clean"/>.</summary>
+        /// pid) and what is left of one being written are deleted when <paramref name="clean"/>;
+        /// any other file in the folder is not ours and stays.</summary>
         public static List<ServerEntry> List(string? folder = null, bool clean = true)
         {
             string dir = folder ?? Folder;
@@ -358,7 +345,7 @@ namespace CicodeSim.Host
                 string name = Path.GetFileName(f);
                 if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (clean && Older(f, TimeSpan.FromMinutes(1)))
+                    if (clean && EntryTemp.IsMatch(name) && Older(f, TimeSpan.FromMinutes(1)))
                         TryDelete(f);
                     continue;
                 }
@@ -374,14 +361,10 @@ namespace CicodeSim.Host
                     // unreadable or not JSON: another program's file, or a disk fault
                 }
                 if (e == null)
-                {
-                    if (clean && Older(f, TimeSpan.FromMinutes(1)))
-                        TryDelete(f);
                     continue;
-                }
                 if (!IsAlive(e))
                 {
-                    if (clean)
+                    if (clean && string.Equals(name, e.Id + ".json", StringComparison.OrdinalIgnoreCase))
                         TryDelete(f);
                     continue;
                 }

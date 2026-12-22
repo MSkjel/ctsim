@@ -112,6 +112,25 @@ namespace CicodeSim.Vm
         /// code).</summary>
         public bool ParkForeground;
         public ulong NowFt;
+
+        /// <summary>Looks whether a task that does not sleep only polls (the scheduler sets it).</summary>
+        internal LoopProbe? Probe;
+
+        /// <summary>The probe found that it does: the scheduler parks it.</summary>
+        internal bool Polls;
+
+        /// <summary>It was parked since it last waited for time.</summary>
+        internal bool Poller;
+
+        /// <summary>The simulated time a host that is behind last gave it a turn (ms).</summary>
+        public long BusyTurnMs = long.MinValue;
+
+        /// <summary>How much it ran since it last waited for time (<see cref="Scheduler"/>).</summary>
+        internal int Unslept;
+
+        /// <summary>A loop that calculates without sleeping: the host may hold it back while
+        /// simulated time is behind.</summary>
+        public bool Busy => Unslept >= Scheduler.BusyFrom;
         public long Slices;
         public long Instructions;
 

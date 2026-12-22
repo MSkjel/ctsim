@@ -23,7 +23,7 @@ namespace CicodeSim.Page
             Name = name;
         }
 
-        public static CompiledPage Load(string path) => FromRdb(RdbFile.Open(path));
+        public static CompiledPage Load(string path) => RdbFile.Read(path, FromRdb);
 
         public static CompiledPage FromRdb(RdbFile f)
         {

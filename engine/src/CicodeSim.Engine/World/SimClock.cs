@@ -340,9 +340,18 @@ namespace CicodeSim.World
             _speed = speed;
         }
 
+        /// <summary>Real seconds between two looks at the wall clock after which run mode takes the
+        /// computer to have slept (or the whole simulator to have been held up): that time is left
+        /// out instead of being run through at once.</summary>
+        public double LongestGap { get; set; } = 10.0;
+
+        /// <summary>Real seconds left out (raised from <see cref="WallTargetMs"/>).</summary>
+        public event Action<double>? LeftOut;
+        private double _wallSeen;
+
         private void Rebase()
         {
-            _wallBase = _wall();
+            _wallSeen = _wallBase = _wall();
             _msBase = _ms;
         }
 
@@ -355,7 +364,15 @@ namespace CicodeSim.World
         {
             if (_mode != Run)
                 return _ms;
-            double x = Math.Floor((_wall() - _wallBase) * _speed * _boost * 1000.0 + 1e-6);
+            double wall = _wall(),
+                gap = wall - _wallSeen;
+            _wallSeen = wall;
+            if (gap > LongestGap)
+            {
+                _wallBase += gap;
+                LeftOut?.Invoke(gap);
+            }
+            double x = Math.Floor((wall - _wallBase) * _speed * _boost * 1000.0 + 1e-6);
             if (!(x > 0))
                 return _msBase;
             if (x >= MaxMs - _msBase)

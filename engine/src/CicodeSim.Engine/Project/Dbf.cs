@@ -312,13 +312,7 @@ namespace CicodeSim.Project
         {
             try
             {
-                var fh = new FileStream(
-                    path,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete,
-                    1 << 16
-                );
+                var fh = WinPath.OpenShared(path, 1 << 16);
                 long size = fh.Length;
                 var src = new Source { Fh = fh, Size = size };
                 if (size < StreamMin)

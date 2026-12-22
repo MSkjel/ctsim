@@ -39,7 +39,7 @@ namespace CicodeSim.Page
                 _symbolCode[path] = (fi.LastWriteTimeUtc, fi.Length, cp);
                 return cp;
             }
-            catch (Exception e) when (e is RdbError || e is IOException)
+            catch (RdbError e)
             {
                 LogLine("DspSym " + reference + ": " + e.Message);
                 return null;

@@ -202,11 +202,12 @@ namespace CicodeSim.Host
                         // a handler bug ends that message, not the connection or the process;
                         // a request gets its failed response (DAP: success false), so the
                         // client does not wait for one forever
-                        string text =
-                            "the server failed on a message: " + e.GetType().Name + ": " + e.Message;
                         if (msg.Get("type")?.Str == "request")
-                            SendFailure(msg, text);
-                        SendLog(text);
+                            SendFailure(
+                                msg,
+                                "the request failed because of a fault in the simulator (the log has the details)"
+                            );
+                        SendLog("a message failed: " + e.GetType().Name + ": " + e.Message);
                     }
                 }
             }

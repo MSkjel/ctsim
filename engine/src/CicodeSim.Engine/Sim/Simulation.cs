@@ -78,9 +78,6 @@ namespace CicodeSim.Sim
         /// runtime's behaviour: an undefined name is error 424 / bad quality.</summary>
         public bool SimulateUndefined;
 
-        /// <summary>Simulator only: trends show a pen's first known value back to the start.</summary>
-        public bool SeedTrendHistory;
-
         /// <summary>Simulator only: whether the simulation may load DLLs and reach SQL databases.</summary>
         public Builtins.OutsideMode Dll,
             Sql;
@@ -539,6 +536,7 @@ namespace CicodeSim.Sim
             World = new WorldT(dir, root: root, start: options.Start ?? DateTime.UtcNow);
             World.Clock.StepSize = options.StepSeconds;
             Live = CodeSource.Open(World.Unit, options.Compile, options.Rdb, LoadNotes);
+            _checks = new Compiler.Codegen.CheckSource(Live);
             Library = Live.Program;
             Host = new SimHost(
                 World,
@@ -556,6 +554,7 @@ namespace CicodeSim.Sim
             Host.Outside.DllTimeoutMs = options.DllTimeoutSeconds * 1000;
             var config = CodeConfig.FromParams((sec, key, def) => World.Param(sec, key, def) ?? def);
             config.MaxSliceOps = WorldRun.SliceOps;
+            config.ParkPolls = true;
             Vm = new CicodeVm(Library, WorldBuiltins.Create(Host), World.Tags, World.Clock, null, config);
             Scheduler = new Scheduler(Vm);
             Vm.ErrorReport = OnErrorReport;
@@ -601,10 +600,21 @@ namespace CicodeSim.Sim
                     ? Install.Folder ?? ""
                 : UserDir.Length > 0 ? (Path.GetDirectoryName(UserDir) ?? "")
                 : "";
+            World.Clock.LongestGap = Math.Max(10.0, 2 * options.ScanMs / 1000.0);
+            World.Clock.LeftOut += seconds =>
+            {
+                _meter.Restart();
+                Emit(
+                    "info",
+                    "simulated time stood still for "
+                        + seconds.ToString("0", CultureInfo.InvariantCulture)
+                        + " s (the computer slept or was held up): it goes on from here",
+                    kind: "simulator"
+                );
+            };
             World.Clock.SetSpeed(options.Speed);
             World.Clock.SetMode(options.ClockMode == "pause" ? SimClock.Paused : options.ClockMode);
             World.Tags.SimulateUndefined = options.SimulateUndefined;
-            TrendTags.Of(World).SeedHistory = options.SeedTrendHistory;
             LoadMs = sw.ElapsedMilliseconds;
             Events.Error += OnHandlerError;
         }
@@ -837,6 +847,7 @@ namespace CicodeSim.Sim
         {
             while (_debugCommands.TryDequeue(out var a))
             {
+                Vm.Affect();
                 try
                 {
                     a();
@@ -869,8 +880,14 @@ namespace CicodeSim.Sim
                 }
                 else
                 {
-                    if (clock.Mode == SimClock.Run)
+                    bool runs = clock.Mode == SimClock.Run;
+                    if (runs)
                         Guard(PollClock, "the clock");
+                    _meter.Note(
+                        _wall.Elapsed.TotalSeconds,
+                        clock.NowMs,
+                        runs ? clock.Speed * clock.Boost : 0
+                    );
                     ran = RunReady();
                     if (Boot.Boosting)
                         Guard(Boot.Tick, "the startup boost");
@@ -878,7 +895,7 @@ namespace CicodeSim.Sim
                 long now = _wall.ElapsedMilliseconds;
                 if (_flushNow || now - _lastFlush >= Options.ScanMs)
                     Guard(Flush, "sending the tag changes");
-                if (!ran && _commands.IsEmpty)
+                if (!ran && _commands.IsEmpty && !Scheduler.HeldBusy)
                 {
                     int wait;
                     try
@@ -908,6 +925,44 @@ namespace CicodeSim.Sim
                 EndStep(_steps.Peek());
         }
 
+        /// <summary>Simulated ms the clock moves at most in one go while a loop polls without
+        /// sleeping, and while one calculates: they see the time about as often as in the runtime,
+        /// whatever the speed.</summary>
+        private const int PollEveryMs = 10,
+            BusyEveryMs = 20;
+
+        /// <summary>The instructions of a busy task's turn while simulated time is behind.</summary>
+        private const int ShortTurnOps = 2000;
+
+        private readonly SpeedMeter _meter = new SpeedMeter();
+
+        /// <summary>Run mode: a task that calculates without sleeping has the processor while
+        /// simulated time is at most a burst behind; further behind it has a short turn every
+        /// BusyEveryMs simulated, and the clock's speed comes first.</summary>
+        private int BusyInRun(CicodeTask t)
+        {
+            var clock = World.Clock;
+            if (
+                clock.Mode != SimClock.Run
+                || clock.WallTargetMs() - clock.NowMs <= BurstMs * clock.Speed * clock.Boost
+            )
+                return Scheduler.WholeSlice;
+            if (clock.NowMs < t.BusyTurnMs + BusyEveryMs)
+                return 0;
+            t.BusyTurnMs = clock.NowMs;
+            return ShortTurnOps;
+        }
+
+        /// <summary>The time the clock may move to in one go (<paramref name="ms"/>, less while
+        /// tasks that never sleep want to see it pass).</summary>
+        private long InSight(long ms)
+        {
+            var (polls, busy) = Scheduler.Sleepless();
+            return polls ? Math.Min(ms, World.Clock.NowMs + PollEveryMs)
+                : busy ? Math.Min(ms, World.Clock.NowMs + BusyEveryMs)
+                : ms;
+        }
+
         /// <summary>Run mode: move the clock towards the wall time, but never past the next
         /// wake-up of a waiting task: each task wakes at its own simulated time and its code
         /// runs before time moves on (a busy simulation lags the wall, then catches up).</summary>
@@ -921,6 +976,7 @@ namespace CicodeSim.Sim
             long? wake = EarliestWakeMs();
             if (wake != null && wake.Value < target)
                 target = Math.Max(wake.Value, now + 1); // at least a ms: a wake-up that is due but not ready never stalls time
+            target = InSight(target);
             if (target > now)
                 clock.AdvanceToMs(target, rebase: false);
         }
@@ -946,6 +1002,7 @@ namespace CicodeSim.Sim
             RunDebugCommands();
             while (_commands.TryDequeue(out var a))
             {
+                Vm.Affect();
                 try
                 {
                     a();
@@ -978,6 +1035,7 @@ namespace CicodeSim.Sim
         {
             long start = _wall.ElapsedMilliseconds;
             bool any = false;
+            Scheduler.BusyTurn = BusyInRun;
             while (true)
             {
                 bool stepped = StepOne();
@@ -1042,6 +1100,9 @@ namespace CicodeSim.Sim
                 if (w != null && (next == null || w.Value < next.Value))
                     next = w;
             }
+            long sight = InSight(long.MaxValue);
+            if (sight != long.MaxValue && (next == null || sight < next.Value))
+                next = sight;
             if (clock.Mode == SimClock.Run && next != null)
             {
                 double? s = clock.WallSecondsUntil(next.Value);
@@ -1632,28 +1693,6 @@ namespace CicodeSim.Sim
             return err;
         }
 
-        /// <summary>Simulator only: whether trends show a pen's first known value before the
-        /// simulation started (TrendTags.SeedHistory). Simulation thread.</summary>
-        public bool SeedTrendHistory
-        {
-            get => TrendTags.Of(World).SeedHistory;
-            set
-            {
-                var tt = TrendTags.Of(World);
-                if (tt.SeedHistory == value)
-                    return;
-                tt.SeedHistory = value;
-                Emit(
-                    "info",
-                    value
-                        ? "seeding trend history: a trend shows a pen's first value before the simulation started"
-                        : "not seeding trend history: a trend has no samples before the simulation started",
-                    kind: "simulator"
-                );
-                FlushSoon();
-            }
-        }
-
         /// <summary>Where the simulation spends its time (ctsim/profile): off until StartProfile.</summary>
         public readonly Profiler Profile = new Profiler();
 
@@ -1842,18 +1881,21 @@ namespace CicodeSim.Sim
             args = s.Substring(open + 1, close - open - 1);
         }
 
-        /// <summary>Check a page field against the compiled unit.</summary>
+        /// <summary>What the checks compile against: the project as its files are now.</summary>
+        private Compiler.Codegen.SourceLibrary CheckedSource() => _checks.Current(f => Invoke(f));
+
+        private readonly Compiler.Codegen.CheckSource _checks;
+
+        /// <summary>Check a page field against the project as it is on disk (any thread: a unit
+        /// compiled again for it does not hold the simulation).</summary>
         public JsonValue CheckField(string text, string kind, string project)
         {
             var body = JsonValue.NewObject();
             var errors = JsonValue.NewArray();
-            Compiler.Semantics.CompileUnit unit;
-            Compiler.Codegen.TagTable tags;
+            Compiler.Codegen.SourceLibrary src;
             try
             {
-                var src = Live.EnsureSource();
-                unit = src.Unit;
-                tags = src.Tags;
+                src = CheckedSource();
             }
             catch (Exception e) when (!(e is OutOfMemoryException))
             {
@@ -1863,7 +1905,25 @@ namespace CicodeSim.Sim
                 body.Set("warnings", JsonValue.NewArray());
                 return body;
             }
-            var res = unit.CompileField(text ?? "", kind, project.Length > 0 ? project : ProjectName);
+            return Invoke(() => CheckField(src, text, kind, project));
+        }
+
+        private JsonValue CheckField(
+            Compiler.Codegen.SourceLibrary src,
+            string text,
+            string kind,
+            string project
+        )
+        {
+            var body = JsonValue.NewObject();
+            var errors = JsonValue.NewArray();
+            var unit = src.Unit;
+            var tags = src.Tags;
+            var res = unit.CompileField(
+                text ?? "",
+                kind,
+                project.Length > 0 ? UnitProject(unit, project) : ProjectName
+            );
             foreach (var d in res.Errors)
                 errors.Add(CheckError(d.Code, d.Name, d.Message, d.Line, d.Col));
             var warnings = JsonValue.NewArray();
@@ -1900,7 +1960,7 @@ namespace CicodeSim.Sim
                             || !seen.Add(tk.Tag)
                         )
                             continue;
-                        if (tags.Lookup(tk.Tag) != null || World.Tags.SimulateUndefined)
+                        if (tags.Lookup(tk.Tag) != null)
                             continue;
                         var at = names.Find(n =>
                             string.Equals(
@@ -1929,7 +1989,7 @@ namespace CicodeSim.Sim
                     {
                         string name = Project.CitectText.Trim(u.Literal.Value);
                         var names = u.Role == Compiler.Semantics.NameRole.Page ? seenPages : seen;
-                        if (names.Contains(name) || !FixedNameMissing(u, name, null))
+                        if (names.Contains(name) || !FixedNameMissing(src, u, name, null))
                             continue;
                         names.Add(name);
                         warnings.Add(NameWarning(Kind(u), name, res.Position(u.Literal)));
@@ -1957,9 +2017,15 @@ namespace CicodeSim.Sim
         /// compile errors (of that project).</summary>
         public JsonValue CheckFunctions(string project)
         {
-            var unit = Live.EnsureSource().Unit;
-            bool Wanted(string p) =>
-                project.Length == 0 || Project.CitectText.Lower(p) == Project.CitectText.Lower(project);
+            var src = CheckedSource();
+            return Invoke(() => CheckFunctions(src, project));
+        }
+
+        private JsonValue CheckFunctions(Compiler.Codegen.SourceLibrary src, string project)
+        {
+            var unit = src.Unit;
+            string only = project.Length > 0 ? UnitProject(unit, project) : "";
+            bool Wanted(string p) => only.Length == 0 || p == only;
             var found =
                 new List<(
                     Compiler.Semantics.SourceFile File,
@@ -1986,7 +2052,7 @@ namespace CicodeSim.Sim
             foreach (var (f, function, u) in found)
             {
                 string name = Project.CitectText.Trim(u.Literal.Value);
-                if (!FixedNameMissing(u, name, memo))
+                if (!FixedNameMissing(src, u, name, memo))
                     continue;
                 var lines = f.Module.Lines;
                 var w = NameWarning(
@@ -2015,6 +2081,31 @@ namespace CicodeSim.Sim
             return body;
         }
 
+        /// <summary>The project of the compiled unit a check asks for, by its name or its folder's.</summary>
+        private static string UnitProject(Compiler.Semantics.CompileUnit unit, string project)
+        {
+            string want = Project.CitectText.Lower(Project.CitectText.Trim(project));
+            var names = new List<string>();
+            foreach (var p in unit.Projects)
+            {
+                if (Project.CitectText.Lower(p.Name) == want)
+                    return p.Name;
+                names.Add(p.Name);
+            }
+            foreach (var p in unit.Projects)
+                if (
+                    !string.IsNullOrEmpty(p.Folder)
+                    && Project.CitectText.Lower(Path.GetFileName(p.Folder!.TrimEnd('\\', '/'))) == want
+                )
+                    return p.Name;
+            throw new ArgumentException(
+                "this simulation does not hold the project "
+                    + project
+                    + ": it runs "
+                    + string.Join(", ", names)
+            );
+        }
+
         private static string Kind(Compiler.Semantics.NameUse u) =>
             u.Role == Compiler.Semantics.NameRole.Page ? "page" : "tag";
 
@@ -2031,8 +2122,9 @@ namespace CicodeSim.Sim
         }
 
         /// <summary>A check's warning about a tag or page the project lacks: {kind, name,
-        /// message, line, column}.</summary>
-        private static JsonValue NameWarning(string kind, string name, (int line, int col) at)
+        /// message, line, column}, and simulated: true on a tag the simulator stands in for
+        /// (simulateUndefined): the running simulation hides the fault, the project still has it.</summary>
+        private JsonValue NameWarning(string kind, string name, (int line, int col) at)
         {
             var one = JsonValue.NewObject();
             one.Set("kind", JsonValue.Of(kind));
@@ -2049,6 +2141,8 @@ namespace CicodeSim.Sim
             );
             one.Set("line", JsonValue.Of((long)at.line));
             one.Set("column", JsonValue.Of((long)at.col));
+            if (kind == "tag" && World.Tags.SimulateUndefined)
+                one.Set("simulated", JsonValue.True);
             return one;
         }
 
@@ -2058,6 +2152,7 @@ namespace CicodeSim.Sim
         /// runtime's lookup finds it (Ass: its store check's 424). <paramref name="memo"/> keeps
         /// the answers of one check.</summary>
         private bool FixedNameMissing(
+            Compiler.Codegen.SourceLibrary src,
             Compiler.Semantics.NameUse u,
             string name,
             Dictionary<string, bool>? memo
@@ -2066,8 +2161,6 @@ namespace CicodeSim.Sim
             bool page = u.Role == Compiler.Semantics.NameRole.Page;
             bool ass = !page && string.Equals(u.Primitive, "Ass", StringComparison.OrdinalIgnoreCase);
             var db = World.Tags;
-            if (!page && db.SimulateUndefined)
-                return false;
             string key =
                 (
                     page ? "p:"
@@ -2079,6 +2172,14 @@ namespace CicodeSim.Sim
             bool missing;
             if (page)
                 missing = !Pages.PageExists(name);
+            else if (!ReferenceEquals(src, Live.Source) && src.Unit.TagDefined(name).defined)
+                // a tag added since the simulation started
+                missing = false;
+            else if (
+                (db.SimulateUndefined && db.SimulatedTag(name) != null)
+                || (!ReferenceEquals(src, Live.Source) && Deleted(db, src, name))
+            )
+                missing = true;
             else if (ass)
                 // a ' literal is no tag; a dotted name no tag finds is 289 (an equipment name:
                 // the SA faceplates pass them), no warning; nor a trend tag's name (Include's
@@ -2092,6 +2193,19 @@ namespace CicodeSim.Sim
             if (memo != null)
                 memo[key] = missing;
             return missing;
+        }
+
+        /// <summary>A variable tag the running simulation has and the project no longer.</summary>
+        private static bool Deleted(
+            CicodeSim.World.TagDb db,
+            Compiler.Codegen.SourceLibrary src,
+            string name
+        )
+        {
+            var hit = db.NotUsed(() => db.Resolve(name, "", "", ""));
+            return hit.Tag != null
+                && string.Equals(hit.Tag.Name, name, StringComparison.OrdinalIgnoreCase)
+                && src.Tags.Lookup(name) == null;
         }
 
         public CicodeTask StartCall(
@@ -2448,6 +2562,8 @@ namespace CicodeSim.Sim
             var o = JsonValue.NewObject();
             o.Set("mode", c.Mode == SimClock.Run ? "run" : "paused");
             o.Set("speed", JsonValue.Of(c.Speed));
+            double? reached = c.Mode == SimClock.Run ? _meter.Reached : null;
+            o.Set("reachedSpeed", reached != null ? JsonValue.Of(reached.Value) : JsonValue.Null);
             o.Set("ms", JsonValue.Of(c.NowMs));
             o.Set("t", JsonValue.Of(c.Now()));
             o.Set("time", ValueFormat.IsoFiletime(c.NowFiletime()));
@@ -2490,6 +2606,7 @@ namespace CicodeSim.Sim
             public long Target,
                 Start;
             public Stopwatch Watch = new Stopwatch();
+            public long BusyFrom;
             public int BudgetMs;
             public Action<long>? Done;
         }
@@ -2525,6 +2642,7 @@ namespace CicodeSim.Sim
                 st.Start = clock.NowMs;
                 st.Target += clock.NowMs;
                 st.Watch.Start();
+                st.BusyFrom = Scheduler.BusyTicks;
             }
             bool end;
             try
@@ -2532,7 +2650,7 @@ namespace CicodeSim.Sim
                 end =
                     clock.Mode != SimClock.Paused
                     || st.Watch.ElapsedMilliseconds >= st.BudgetMs
-                    || StepBurst(st.Target, st.Watch, st.BudgetMs);
+                    || StepBurst(st.Start, st.BusyFrom, st.Target, st.Watch, st.BudgetMs);
             }
             catch (Exception e)
             {
@@ -2576,12 +2694,19 @@ namespace CicodeSim.Sim
         }
 
         /// <summary>One outer turn of a step: the ready tasks for a burst, then the clock to the
-        /// next wake-up (never past <paramref name="target"/>). True when the target is reached.</summary>
-        private bool StepBurst(long target, Stopwatch sw, int budgetMs)
+        /// next wake-up (never past <paramref name="target"/>). True when the target is reached.
+        /// A task that calculates without sleeping gets as much real time as simulated time passes
+        /// (<paramref name="busyFrom"/>: the busy tasks' time when the step began at
+        /// <paramref name="start"/>), as the runtime's time slices let it.</summary>
+        private bool StepBurst(long start, long busyFrom, long target, Stopwatch sw, int budgetMs)
         {
             var clock = World.Clock;
             long burst = sw.ElapsedMilliseconds;
             bool busy = false;
+            Scheduler.BusyTurn = _ =>
+                (Scheduler.BusyTicks - busyFrom) * 1000 / Stopwatch.Frequency <= clock.NowMs - start + BurstMs
+                    ? Scheduler.WholeSlice
+                    : 0;
             while (StepOne())
             {
                 if (sw.ElapsedMilliseconds >= budgetMs)
@@ -2608,6 +2733,7 @@ namespace CicodeSim.Sim
                 if (w != null && w.Value < next)
                     next = Math.Max(w.Value, clock.NowMs + 1);
             }
+            next = InSight(next);
             // a task still ready after a burst never sleeps (WHILE TRUE DO ... END): time moves
             // on by the real time it ran, as the runtime's time slices let it
             if (busy)
@@ -2625,8 +2751,9 @@ namespace CicodeSim.Sim
             long target = clock.NowMs + Math.Max(0, ms);
             long start = clock.NowMs;
             var sw = Stopwatch.StartNew();
+            long busyFrom = Scheduler.BusyTicks;
             while (sw.ElapsedMilliseconds < budgetMs)
-                if (StepBurst(target, sw, budgetMs))
+                if (StepBurst(start, busyFrom, target, sw, budgetMs))
                     break;
             Flush();
             ClockEvent();
@@ -2796,6 +2923,8 @@ namespace CicodeSim.Sim
                 // page rows compile against the new declarations
                 Pages.LibraryChanged();
             }
+            foreach (string f in r.AlsoRead)
+                Emit("info", "reload " + f + ": it can be read now", kind: "reload");
             o.Set("compiled", JsonValue.Of(r.Compiled));
             o.Set("incremental", JsonValue.Of(r.Incremental));
             o.Set("ms", JsonValue.Of(Math.Round(r.Ms, 1)));
@@ -3053,7 +3182,7 @@ namespace CicodeSim.Sim
                         + ": error "
                         + err.ToString(CultureInfo.InvariantCulture)
                         + " "
-                        + SimPages.OpenError(err)
+                        + _sim.Pages.OpenError(err)
                 );
             return err;
         }

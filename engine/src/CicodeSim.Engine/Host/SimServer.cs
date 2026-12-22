@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading;
+using CicodeSim.Compiled;
 using CicodeSim.Sim;
 using CicodeSim.Values;
 using CicodeSim.Vm;
@@ -231,14 +232,18 @@ namespace CicodeSim.Host
             c.Closing || c.Disconnecting || (c.Conn?.IsClosed ?? false);
 
         // ------------------------------------------------------------------ listening
-        /// <summary>Open the listener (\\.\pipe\ctsim.&lt;id&gt;) and write the discovery file.</summary>
-        public void Listen(string? discoveryFolder = null)
+        /// <summary>Open the listener (\\.\pipe\ctsim.&lt;id&gt;) and write the discovery file. A
+        /// private server (<paramref name="onlyPid"/>) writes none and takes connections of that
+        /// process alone.</summary>
+        public void Listen(string? discoveryFolder = null, int? onlyPid = null)
         {
-            var l = Listener.Open(Id);
+            var l = Listener.Open(Id, onlyPid);
             Listener = l;
             l.Error += e =>
-                Simulation.Note("warning", "the listener: " + e.GetType().Name + ": " + e.Message);
+                Simulation.Note("warning", "the listener: " + e.Message);
             l.Start((stream, name) => AddConnection(stream, stream, name));
+            if (onlyPid != null)
+                return;
             long start;
             using (var p = System.Diagnostics.Process.GetCurrentProcess())
                 start = p.StartTime.ToUniversalTime().ToFileTimeUtc();
@@ -818,6 +823,9 @@ namespace CicodeSim.Host
                     case "ctsim/pageState":
                         PageState(c, req, a);
                         return;
+                    case "ctsim/fillTrendHistory":
+                        FillTrendHistory(c, req, a);
+                        return;
                     case "ctsim/pageVars":
                         Ok(
                             c.Sink,
@@ -863,48 +871,59 @@ namespace CicodeSim.Host
                 }
                 Fail(c.Sink, req, "unknown request " + Project.CitectText.Quote(cmd));
             }
-            catch (ArgumentException e)
+            catch (Exception e)
             {
-                Fail(c.Sink, req, e.Message);
+                Fail(c.Sink, req, cmd, e);
             }
-            catch (FormatException e)
+        }
+
+        /// <summary>The failed response of a request that ended in an exception, on whatever thread:
+        /// a message the user can act on. What only a developer can (a fault of the simulator)
+        /// goes to the log.</summary>
+        private void Fail(IMessageSink sink, JsonValue req, string cmd, Exception e)
+        {
+            switch (e)
             {
-                Fail(c.Sink, req, e.Message);
+                case ObjectDisposedException _:
+                    Fail(sink, req, "the simulation has ended");
+                    return;
+                case CallTextException x:
+                {
+                    var b = JsonValue.NewObject();
+                    b.Set("error", JsonValue.Of(x.Code));
+                    b.Set("errorText", Errors.Title(x.Code));
+                    Fail(sink, req, x.Message, b);
+                    return;
+                }
+                case HardwareError x:
+                {
+                    var b = JsonValue.NewObject();
+                    b.Set("error", JsonValue.Of(x.Code));
+                    b.Set("errorText", Errors.Title(x.Code));
+                    Fail(
+                        sink,
+                        req,
+                        "error " + x.Code.ToString(CultureInfo.InvariantCulture) + " " + Errors.Title(x.Code),
+                        b
+                    );
+                    return;
+                }
+                // (their messages are written for the user, here and in .NET's file access)
+                case ArgumentOutOfRangeException _:
+                case ArgumentNullException _:
+                    break;
+                case ArgumentException _:
+                case FormatException _:
+                case InvalidOperationException _:
+                case NotSupportedException _:
+                case IOException _:
+                case UnauthorizedAccessException _:
+                case RdbError _:
+                    Fail(sink, req, e.Message);
+                    return;
             }
-            catch (FileNotFoundException e)
-            {
-                Fail(c.Sink, req, e.Message);
-            }
-            catch (ObjectDisposedException)
-            {
-                Fail(c.Sink, req, "the simulation has ended");
-            }
-            catch (InvalidOperationException e)
-            {
-                Fail(c.Sink, req, e.Message);
-            }
-            catch (NotSupportedException e)
-            {
-                Fail(c.Sink, req, e.Message);
-            }
-            catch (CallTextException e)
-            {
-                var b = JsonValue.NewObject();
-                b.Set("error", JsonValue.Of(e.Code));
-                Fail(c.Sink, req, e.Message, b);
-            }
-            catch (HardwareError e)
-            {
-                var b = JsonValue.NewObject();
-                b.Set("error", JsonValue.Of(e.Code));
-                b.Set("errorText", Errors.Title(e.Code));
-                Fail(
-                    c.Sink,
-                    req,
-                    "error " + e.Code.ToString(CultureInfo.InvariantCulture) + " " + Errors.Title(e.Code),
-                    b
-                );
-            }
+            Simulation.Note("error", cmd + " failed: " + e);
+            Fail(sink, req, cmd + " failed because of a fault in the simulator (the log has the details)");
         }
 
         private static string Str(JsonValue a, string key, string def = "") =>
@@ -990,7 +1009,7 @@ namespace CicodeSim.Host
             caps.Set("checkFunctions", JsonValue.True); // ctsim/checkFunctions
             caps.Set("drawnButtons", JsonValue.True); // ctsim/input presses buttons Cicode drew
             caps.Set("alarmListLayout", JsonValue.True); // alarm_list drawHeader, rowHeight, width, height, titles
-            caps.Set("trendHistory", JsonValue.True); // ctsim/options seedTrendHistory
+            caps.Set("trendHistory", JsonValue.True); // ctsim/fillTrendHistory
             caps.Set("windowSerials", JsonValue.True); // PAGE serials grow per window, across page displays
             caps.Set("foregroundBreak", JsonValue.True); // ctsim/options foregroundBreak, ctsim/debugPaused
             caps.Set("tagProperties", JsonValue.True); // ctsim/setTagProperty, tag entry overrides
@@ -1008,7 +1027,6 @@ namespace CicodeSim.Host
         {
             var o = JsonValue.NewObject();
             o.Set("simulateUndefined", JsonValue.Of(Simulation.Invoke(() => Simulation.SimulateUndefined)));
-            o.Set("seedTrendHistory", JsonValue.Of(Simulation.Invoke(() => Simulation.SeedTrendHistory)));
             o.Set("foregroundBreak", JsonValue.Of(Simulation.Invoke(() => Simulation.ForegroundBreak)));
             o.Set(
                 "foregroundErrorBreak",
@@ -1023,7 +1041,7 @@ namespace CicodeSim.Host
             return o;
         }
 
-        /// <summary>ctsim/options {simulateUndefined?, seedTrendHistory?, foregroundBreak?, foregroundErrorBreak?}: the server's simulator-only options (SPEC
+        /// <summary>ctsim/options {simulateUndefined?, foregroundBreak?, foregroundErrorBreak?}: the server's simulator-only options (SPEC
         /// 7.4), for every client of the simulation; the body = the options now. A change goes to
         /// the viewers as ctsim/optionsChanged.</summary>
         private void Options(Client c, JsonValue req, JsonValue a)
@@ -1039,18 +1057,6 @@ namespace CicodeSim.Host
                     bool was = Simulation.SimulateUndefined;
                     Simulation.SimulateUndefined = su.Bool;
                     return was != su.Bool;
-                });
-            }
-            var st = a.Get("seedTrendHistory");
-            if (st != null && !st.IsNull)
-            {
-                if (st.Kind != JsonKind.Bool)
-                    throw new ArgumentException("seedTrendHistory must be true or false");
-                changed |= Simulation.Invoke(() =>
-                {
-                    bool was = Simulation.SeedTrendHistory;
-                    Simulation.SeedTrendHistory = st.Bool;
-                    return was != st.Bool;
                 });
             }
             var fb = a.Get("foregroundBreak");
@@ -1976,7 +1982,7 @@ namespace CicodeSim.Host
                 kind = "expression";
             if (kind != "expression" && kind != "command")
                 throw new ArgumentException("kind must be expression or command");
-            var body = Simulation.Invoke(() => Simulation.CheckField(text, kind, project));
+            var body = Simulation.CheckField(text, kind, project);
             Ok(c.Sink, req, body);
         }
 
@@ -1987,7 +1993,7 @@ namespace CicodeSim.Host
         private void CheckFunctions(Client c, JsonValue req, JsonValue a)
         {
             string project = Str(a, "project");
-            Ok(c.Sink, req, Simulation.Invoke(() => Simulation.CheckFunctions(project)));
+            Ok(c.Sink, req, Simulation.CheckFunctions(project));
         }
 
         private void Call(Client c, JsonValue req, JsonValue a)
@@ -2034,35 +2040,10 @@ namespace CicodeSim.Host
                         window: window
                     );
                 }
-                catch (CallTextException e)
-                {
-                    var b = JsonValue.NewObject();
-                    b.Set("error", JsonValue.Of(e.Code));
-                    b.Set("errorText", Errors.Title(e.Code));
-                    Fail(sink, req, e.Message, b);
-                    return;
-                }
-                catch (HardwareError e)
-                {
-                    // 'Out of Cicode threads' from the scheduler: answered like a refused call
-                    var b = JsonValue.NewObject();
-                    b.Set("error", JsonValue.Of(e.Code));
-                    b.Set("errorText", Errors.Title(e.Code));
-                    Fail(
-                        sink,
-                        req,
-                        "the call cannot start: error "
-                            + e.Code.ToString(CultureInfo.InvariantCulture)
-                            + " "
-                            + Errors.Title(e.Code),
-                        b
-                    );
-                    return;
-                }
                 catch (Exception e)
                 {
-                    // the request must get its response (the command loop would only log it)
-                    Fail(sink, req, "the call cannot start: " + e.GetType().Name + ": " + e.Message);
+                    // (the command loop would only log it)
+                    Fail(sink, req, "ctsim/call", e);
                     return;
                 }
                 if (!wait)
@@ -2087,7 +2068,11 @@ namespace CicodeSim.Host
                                     Answer(o);
                                 });
                             }
-                            catch (ObjectDisposedException) { }
+                            catch (ObjectDisposedException e)
+                            {
+                                if (Interlocked.Exchange(ref answered, 1) == 0)
+                                    Fail(sink, req, "ctsim/call", e);
+                            }
                         },
                         null,
                         timeoutMs,
@@ -2214,11 +2199,14 @@ namespace CicodeSim.Host
                                             + p.Name
                                             + " (the simulator writes no project file)"
                                     );
-                            string tmp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                            File.WriteAllText(tmp, sc.ToString(), new System.Text.UTF8Encoding(false));
-                            if (File.Exists(full))
-                                File.Delete(full);
-                            File.Move(tmp, full);
+                            try
+                            {
+                                Project.WinPath.WriteWhole(full, sc.ToString());
+                            }
+                            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                            {
+                                throw new IOException("the scenario was not saved: " + e.Message, e);
+                            }
                             b.Set("saved", full);
                         }
                         break;
@@ -2637,6 +2625,20 @@ namespace CicodeSim.Host
         {
             int window = Window(a) ?? 0;
             Ok(c.Sink, req, Simulation.Invoke(() => Simulation.Pages.StateJson(window)));
+        }
+
+        private void FillTrendHistory(Client c, JsonValue req, JsonValue a)
+        {
+            int window = Window(a) ?? 0;
+            var sv = a.Get("seconds");
+            double? seconds = null;
+            if (sv != null && !sv.IsNull)
+            {
+                if (!sv.IsNumber || !(sv.Double > 0) || sv.Double > 1e9)
+                    throw new ArgumentException("seconds must be a number above 0");
+                seconds = sv.Double;
+            }
+            Ok(c.Sink, req, Simulation.Invoke(() => Simulation.Pages.FillTrendHistory(window, seconds)));
         }
 
         private void PageModelCmd(Client c, JsonValue req, JsonValue a)

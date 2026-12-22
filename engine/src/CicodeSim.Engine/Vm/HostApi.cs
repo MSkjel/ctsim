@@ -24,6 +24,14 @@ namespace CicodeSim.Vm
         int WriteElement(TagRef r, long index, Value value, CicodeTask task);
     }
 
+    /// <summary>Optional: whether writes changed anything (a write of what a tag already holds, at the
+    /// time of its last one, does not): <see cref="LoopProbe"/>.</summary>
+    public interface ITagChanges
+    {
+        /// <summary>Goes up with each value, quality or time a write changed.</summary>
+        long Changes { get; }
+    }
+
     /// <summary>Optional: the tag's engineering range for a Bar with no SCALE record (operand
     /// -1); false = leave the value as it is.</summary>
     public interface ITagScale

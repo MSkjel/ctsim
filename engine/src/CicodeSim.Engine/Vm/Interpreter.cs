@@ -70,6 +70,11 @@ namespace CicodeSim.Vm
             FunctionProfile? fprof = vm.Functions;
             int maxOps = cfg.MaxSliceOps;
             bool fullSlice = cfg.FullTimeSlice;
+            LoopProbe? probe = task.Probe;
+            if (probe == null)
+                vm.Affect();
+            else if (probe.Resting)
+                probe = null;
             Value[] st = task.Stack;
             int sp = task.Sp;
             int n = 0;
@@ -392,6 +397,8 @@ namespace CicodeSim.Vm
                         case 0x0B: // Branch
                             task.OpError = 0;
                             ip = x.A;
+                            if (probe != null && ip <= cur && probe.Jump(vm, task, code, ip, bas, sp))
+                                goto polls;
                             break;
                         case 0x0D: // Brfalse / BrTrue
                         case 0x44:
@@ -424,6 +431,12 @@ namespace CicodeSim.Vm
                                     ip = tv != 0 ? x.Next : x.A;
                                 else
                                     ip = tv != 0 ? x.A : x.Next;
+                                if (
+                                    probe != null
+                                    && ip <= cur
+                                    && probe.Jump(vm, task, code, ip, bas, sp)
+                                )
+                                    goto polls;
                             }
                             break;
                         }
@@ -713,6 +726,10 @@ namespace CicodeSim.Vm
                 // the pc stays the other code's; the task cannot run again
                 ip = code.Start;
             }
+            goto done;
+            polls:
+            task.Polls = true;
+            task.State = TaskState.Ready;
             done:
             task.Ip = ip;
             task.Base = bas;

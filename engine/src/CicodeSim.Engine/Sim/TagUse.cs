@@ -70,7 +70,7 @@ namespace CicodeSim.Sim
             {
                 try
                 {
-                    foreach (var b in Rdb.PageFromRdb(RdbFile.Open(cp.Path)).Blocks)
+                    foreach (var b in Rdb.LoadPage(cp.Path).Blocks)
                         r.Add(b.Code);
                     return r;
                 }

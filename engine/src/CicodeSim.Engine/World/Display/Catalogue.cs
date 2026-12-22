@@ -111,7 +111,7 @@ namespace CicodeSim.World.Display
             {
                 f = RdbFile.Open(path);
             }
-            catch (Exception e) when (e is RdbError || e is IOException)
+            catch (RdbError)
             {
                 return;
             }
@@ -175,11 +175,12 @@ namespace CicodeSim.World.Display
             {
                 try
                 {
-                    r = PageRecord.FromRdb(RdbFile.Open(path));
+                    r = RdbFile.Read(path, PageRecord.FromRdb);
                 }
-                catch (Exception e) when (e is RdbError || e is IOException)
+                catch (RdbError)
                 {
-                    r = null;
+                    // (not kept: the file is read again when the page is asked for again)
+                    return null;
                 }
                 var e2 = Entry(name);
                 if (r != null && e2 != null)

@@ -30,7 +30,7 @@ namespace CicodeSim.Host
             }
             // the development and corpus commands (pcode, check, run, sweep, world-*, page-run,
             // compile, exec, frontend probes ...) are in ctsim-dev.exe, not shipped
-            Console.Error.WriteLine("usage: ctsim --version [--json]");
+            Console.Error.WriteLine("usage: " + VersionUsage);
             foreach (string u in ServeCommand.Usage.Split('\n'))
                 Console.Error.WriteLine("       " + u);
             Console.Error.WriteLine("       " + ServersUsage);
@@ -57,7 +57,7 @@ namespace CicodeSim.Host
             catch (Exception) { }
         }
 
-        private const string VersionUsage = "ctsim --version [--json]";
+        private const string VersionUsage = "ctsim --version [--json [--source engine-folder]]";
         private const string ServersUsage =
             "ctsim servers [--discovery dir] [--project dir [--root name]] [--install folder] [--map from>to]...";
 
@@ -66,8 +66,27 @@ namespace CicodeSim.Host
             var rest = new System.Collections.Generic.List<string>(args);
             rest.RemoveAt(0);
             bool json = CliArgs.TakeFlag(rest, "--json");
+            string? source;
+            try
+            {
+                source = CliArgs.TakeOption(rest, "--source");
+            }
+            catch (ArgumentException e)
+            {
+                Console.Error.WriteLine("ctsim --version: " + e.Message);
+                return 2;
+            }
             if (!CliArgs.NoneLeft(rest, "--version", VersionUsage))
                 return 2;
+            if (source != null && !(json && System.IO.File.Exists(System.IO.Path.Combine(source, "CicodeSim.sln"))))
+            {
+                Console.Error.WriteLine(
+                    json
+                        ? "ctsim --version: --source is not the engine's source folder: " + source
+                        : "usage: " + VersionUsage
+                );
+                return 2;
+            }
             if (json)
             {
                 var o = CicodeSim.Values.JsonValue.NewObject();
@@ -76,6 +95,18 @@ namespace CicodeSim.Host
                 o.Set("protocolRevision", CicodeSim.Values.JsonValue.Of(EngineInfo.ProtocolRevision));
                 o.Set("commit", EngineInfo.Commit);
                 o.Set("buildTime", EngineInfo.BuildTime);
+                if (source != null)
+                {
+                    // the files that differ from the ones this program was built from
+                    var changed = SourceState.Changed(source);
+                    o.Set("current", CicodeSim.Values.JsonValue.Of(changed.Count == 0));
+                    o.Set(
+                        "changed",
+                        CicodeSim.Values.JsonValue.Array(
+                            changed.ConvertAll(f => CicodeSim.Values.JsonValue.Of(f))
+                        )
+                    );
+                }
                 Console.WriteLine(o.ToString());
             }
             else

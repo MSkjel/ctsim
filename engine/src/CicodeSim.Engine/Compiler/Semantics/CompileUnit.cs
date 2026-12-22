@@ -88,7 +88,7 @@ namespace CicodeSim.Compiler.Semantics
                         return kv.Value;
                 throw new KeyNotFoundException(fname);
             }
-            return Lexer.SourceText(File.ReadAllBytes(path));
+            return Lexer.SourceText(WinPath.ReadShared(path));
         }
 
         public List<KeyValuePair<string, string>> LabelRows()
@@ -869,13 +869,13 @@ namespace CicodeSim.Compiler.Semantics
                     todo.Add(i);
                 mods[i] = mod;
             }
-            ParseEach(todo, i => mods[i] = ParseOne(items[i].P, items[i].Name, items[i].Path, null));
+            ParseEach(todo, i => mods[i] = ParseFile(items[i].P, items[i].Name, items[i].Path));
             for (int i = 0; i < items.Count; i++)
             {
                 var mod = mods[i];
                 if (mod == null)
                     continue;
-                if (items[i].Key != null && todo.Contains(i))
+                if (items[i].Key != null && mod.NotRead == null && todo.Contains(i))
                     cache![items[i].Key!] = mod;
                 Files.Add(new SourceFile(items[i].P, items[i].Name, items[i].Path, mod));
             }
@@ -890,13 +890,12 @@ namespace CicodeSim.Compiler.Semantics
             for (int i = 0; i < Files.Count; i++)
                 if (Files[i].Module.CallNames.Overlaps(gkeys))
                     again.Add(i);
-            var redone = new Module?[Files.Count];
+            var redone = new Module[Files.Count];
             ParseEach(again, i =>
-                redone[i] = ParseOne(Files[i].Project, Files[i].Name, Files[i].Path, gkeys)
+                redone[i] = ParseText(Files[i].Project, Files[i].Path, Files[i].Module.Text, gkeys)
             );
             foreach (int i in again)
-                if (redone[i] != null)
-                    Files[i] = new SourceFile(Files[i].Project, Files[i].Name, Files[i].Path, redone[i]!);
+                Files[i] = new SourceFile(Files[i].Project, Files[i].Name, Files[i].Path, redone[i]);
         }
 
         /// <summary>Run <paramref name="parse"/> for each index, on every core when there are a
@@ -922,25 +921,36 @@ namespace CicodeSim.Compiler.Semantics
             }
         }
 
-        private Module? ParseOne(SourceProject p, string fname, string path, IEnumerable<string>? known)
+        /// <summary>One file of the unit: null when it is gone since the folder was listed. A file
+        /// that is there and cannot be read stays in the unit, empty, with that as its error (its
+        /// functions are missing for a reason the user can see).</summary>
+        private Module? ParseFile(SourceProject p, string fname, string path)
         {
             string text;
             try
             {
                 text = p.Text(fname, path);
             }
-            catch (IOException)
+            catch (Exception e) when (e is FileNotFoundException || e is DirectoryNotFoundException)
             {
                 return null;
             }
-            catch (UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                return null;
+                string why = WinPath.WhyNotRead(e);
+                var m = new Module(path, p.Name) { NotRead = why };
+                m.Diagnostics.Add(NotReadError(path, p.Name, why));
+                return m;
             }
-            var lex = Lexer.Tokenize(text, Labels, path, "ci", p.Name, TagStartDigit);
-            var parser = new Parser(lex, path, p.Name, knownVars: known) { Callbacks = CallbackArgs() };
-            return parser.ParseModule();
+            return ParseText(p, path, text, null);
         }
+
+        /// <summary>E2051 'Error reading file' of a source file, with the reason.</summary>
+        internal static Diagnostic NotReadError(string path, string project, string why) =>
+            new Diagnostic(2051, path, context: why, project: project);
+
+        /// <summary>The files of the unit that could not be read.</summary>
+        public List<SourceFile> NotRead => Files.FindAll(f => f.Module.NotRead != null);
 
         /// <summary>The built-ins with FUNCTION arguments: lower-case name to argument indexes (the
         /// parser takes one name token there). A library function replacing a built-in is not
@@ -1125,6 +1135,14 @@ namespace CicodeSim.Compiler.Semantics
                 return o;
             o.AddRange(Labels.Diagnostics);
             o.AddRange(LocvarDiags);
+            // a file that cannot be read comes first: what other files miss follows from it
+            var unread = NotRead;
+            if (unread.Count > 0)
+            {
+                foreach (var f in unread)
+                    o.AddRange(f.SortedPass(2));
+                return o;
+            }
             foreach (var f in Files)
             {
                 o.AddRange(f.SortedPass(1));

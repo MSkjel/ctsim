@@ -97,14 +97,26 @@ namespace CicodeSim.Tests.Host
             // the live one
             var live = Me("live-1");
             Discovery.Write(live, _dir);
-            // a file that is no entry (old) and a fresh one (maybe being written by another program)
-            File.WriteAllText(Path.Combine(_dir, "junk.json"), "{not json");
-            File.SetLastWriteTimeUtc(Path.Combine(_dir, "junk.json"), DateTime.UtcNow.AddMinutes(-5));
-            File.WriteAllText(Path.Combine(_dir, "fresh.json"), "{}");
+            // an entry's old temporary file (its server ended while it wrote)
+            string tmp = Path.Combine(_dir, "dead-1.json." + Guid.NewGuid().ToString("N") + ".tmp");
+            File.WriteAllText(tmp, "{");
+            File.SetLastWriteTimeUtc(tmp, DateTime.UtcNow.AddMinutes(-5));
+            // files that are not ours stay, however old: other JSON, a copy of a dead entry
+            // under another name, another program's temporary file
+            var others = new[] { "junk.json", "settings.json", "copy of dead-1.json", "work.tmp", "a.json.tmp" };
+            foreach (string n in others)
+            {
+                string p = Path.Combine(_dir, n);
+                if (n.StartsWith("copy", StringComparison.Ordinal))
+                    File.Copy(Path.Combine(_dir, "dead-1.json"), p);
+                else
+                    File.WriteAllText(p, n == "settings.json" ? "{\"a\": 1}" : "{not json");
+                File.SetLastWriteTimeUtc(p, DateTime.UtcNow.AddDays(-5));
+            }
             var list = Discovery.List(_dir);
             Assert.Equal(new[] { "live-1" }, list.Select(x => x.Id).ToArray());
             var left = Directory.GetFiles(_dir).Select(Path.GetFileName).OrderBy(x => x).ToArray();
-            Assert.Equal(new[] { "fresh.json", "live-1.json" }, left);
+            Assert.Equal(others.Append("live-1.json").OrderBy(x => x).ToArray(), left);
             // listing without cleaning keeps the files
             Discovery.Write(gone, _dir);
             Assert.Single(Discovery.List(_dir, clean: false));

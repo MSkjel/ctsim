@@ -113,6 +113,36 @@ namespace CicodeSim.Tests.Host
             }
         }
 
+        /// <summary>One simulation answers for every project it compiles.</summary>
+        [ProjectFact]
+        public void EveryProjectOfTheUnitIsChecked()
+        {
+            using (var sim = SimTestUtil.Start(SimCorpus.Example, clock: "paused"))
+            {
+                var unit = sim.World.Unit;
+                var names = sim.CheckFunctions("")["warnings"].Items.Select(w => w["project"].Str).ToList();
+                Assert.True(unit.Projects.Count > 2);
+                foreach (var p in unit.Projects)
+                {
+                    foreach (string asked in new[] { p.Name, p.Name.ToUpperInvariant(), " " + p.Name })
+                    {
+                        // the root's tags and Include's functions, whatever the page's project
+                        var r = sim.CheckField("PageDisplay(\"NoSuchPage_q\") + Agitator_Cmd", "expression", asked);
+                        Assert.True(r["ok"].Bool, p.Name + ": " + r);
+                        Assert.Equal("NoSuchPage_q", Assert.Single(r["warnings"].Items)["name"].Str);
+                    }
+                    var f = sim.CheckFunctions(p.Name);
+                    Assert.All(f["warnings"].Items, w => Assert.Equal(p.Name, w["project"].Str));
+                    Assert.Equal(names.Count(n => n == p.Name), f["warnings"].Count);
+                }
+                var e = Assert.Throws<System.ArgumentException>(() =>
+                    sim.CheckField("1", "expression", "NoSuchProject")
+                );
+                Assert.StartsWith("this simulation does not hold the project NoSuchProject: it runs ", e.Message);
+                Assert.Throws<System.ArgumentException>(() => sim.CheckFunctions("NoSuchProject"));
+            }
+        }
+
         [ProjectFact]
         public void TheLineOfTextOfManyLinesIsGiven()
         {
@@ -186,22 +216,30 @@ namespace CicodeSim.Tests.Host
                     "the project does not define the tag Lol (the runtime raises error 424 for it)",
                     w0["message"].Str
                 );
+                // simulating undefined tags does not hide them: each is marked
+                Assert.Null(w0.Get("simulated"));
                 sim.Invoke(() => sim.World.Tags.SimulateUndefined = true);
-                Assert.Empty(Found("ExampleSA"));
+                Assert.Equal(2, Found("ExampleSA").Length);
+                r = sim.Invoke(() => sim.CheckFunctions("ExampleSA"));
+                Assert.All(r["warnings"].Items, w => Assert.True(w["simulated"].Bool));
             }
         }
 
         [ProjectFact]
-        public void SimulatingUndefinedTagsLeavesThePageWarnings()
+        public void SimulatedUndefinedTagsAreWarnedAboutAndMarked()
         {
             using (var sim = SimTestUtil.Start(SimCorpus.Example, clock: "paused"))
             {
                 sim.Invoke(() => sim.World.Tags.SimulateUndefined = true);
-                Assert.Empty(Warnings(sim, "TagRead(\"NoSuchTag_q\"); NoSuchTag_x = 1;", "command"));
-                Assert.Equal(
-                    new[] { Page(13, "NoSuchPage_q") },
-                    Warnings(sim, "PageDisplay(\"NoSuchPage_q\")")
-                );
+                const string text = "TagRead(\"NoSuchTag_q\"); NoSuchTag_x = 1; PageDisplay(\"NoSuchPage_q\");";
+                string[] want = { Tag(9, "NoSuchTag_q"), Tag(25, "NoSuchTag_x"), Page(54, "NoSuchPage_q") };
+                Assert.Equal(want, Warnings(sim, text, "command"));
+                var w = Check(sim, text, "command")["warnings"].Items;
+                Assert.True(w[0]["simulated"].Bool && w[1]["simulated"].Bool);
+                Assert.Null(w[2].Get("simulated"));
+                // also once the simulator has made the tag
+                sim.Invoke(() => sim.SetTag("NoSuchTag_x", JsonValue.Of(1L)));
+                Assert.Equal(want, Warnings(sim, text, "command"));
             }
         }
     }

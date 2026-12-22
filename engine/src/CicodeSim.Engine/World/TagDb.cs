@@ -145,7 +145,7 @@ namespace CicodeSim.World
     }
 
     /// <summary>The simulated tag database.</summary>
-    public sealed class TagDb : ITagAccess, ITagElementAccess, ITagScale
+    public sealed class TagDb : ITagAccess, ITagElementAccess, ITagScale, ITagChanges
     {
         // -- error codes (doc: 1130208) --------------------------------------------------------
         public const int ErrOutOfRange = 257;
@@ -216,6 +216,7 @@ namespace CicodeSim.World
         public double WriteDelay { get; set; }
         public ulong InitialQuality { get; set; } = Quality.QualityGood;
         public long Serial { get; private set; }
+        public long Changes { get; private set; }
 
         private List<VarTable>? _tables;
         private Dictionary<string, TagDef>? _locals;
@@ -1149,7 +1150,10 @@ namespace CicodeSim.World
             if (r.Item.Length > 0 && r.Item != "v")
                 return ErrInvalidArgument; // items are never written (doc: 1064781)
             if (r.Kind == "alarm")
+            {
+                Changes++;
                 return Alarms!.SetProperty(r.Alarm!, r.Prop, value, by);
+            }
             TagDef defn = r.Tag!;
             TagState st = r.CachedState ??= State(defn);
             if (st.Locked && by != "user")
@@ -1201,6 +1205,7 @@ namespace CicodeSim.World
             if ((flags & TaskFlags.WriteLocal) != 0 || WriteDelay <= 0 || defn.Kind == TagDef.Local)
                 return StoreField(st, raw, null, idx, by);
             st.Pending++;
+            Changes++;
             st.Status.Update(RawVal.Int(st.Status.L | 0x2), null, Clock.NowFiletime());
             Clock.CallLater(WriteDelay, () => ApplyLate(st, raw, idx, by), label: "write " + defn.Name);
             return 0;
@@ -1418,6 +1423,7 @@ namespace CicodeSim.World
             long? n = AsInt(value);
             if (n == null || n.Value < 0 || n.Value > 4)
                 return ErrInvalidArgument;
+            Changes++;
             ulong ts = Clock.NowFiletime();
             if (n.Value == 1)
                 st.Override.CopyFrom(st.Field, Quality.QualityGood, ts);
@@ -1448,7 +1454,8 @@ namespace CicodeSim.World
             {
                 // write ok; write pending stays while another delayed write is on its way
                 long keep = st.Pending > 0 ? 0x2 : 0;
-                st.Status.Update(RawVal.Int((st.Status.L & ~0xAL) | 0x4 | keep), null, st.Field.T);
+                if (st.Status.Update(RawVal.Int((st.Status.L & ~0xAL) | 0x4 | keep), null, st.Field.T))
+                    Changes++;
             }
             return 0;
         }
@@ -1461,7 +1468,9 @@ namespace CicodeSim.World
                 if (i < 0 || i >= e.Length)
                     return ErrArrayOverrun;
                 ulong ts = Clock.NowFiletime();
-                e.UpdateItem(i, raw, q, ts);
+                bool later = e.T != ts;
+                if (e.UpdateItem(i, raw, q, ts) || later)
+                    Changes++;
                 Notify(st, e, by, element, i);
                 return 0;
             }
@@ -1471,12 +1480,16 @@ namespace CicodeSim.World
 
         private void TouchScalar(TagState st, TagElem e, in RawVal value, ulong? q, string by, string element)
         {
-            e.Update(value, q, Clock.NowFiletime());
+            ulong ts = Clock.NowFiletime();
+            bool later = e.T != ts;
+            if (e.Update(value, q, ts) || later)
+                Changes++;
             Notify(st, e, by, element, null);
         }
 
         private void TouchSame(TagState st, TagElem e, ulong? q, string by, string element)
         {
+            Changes++;
             e.Touch(q, Clock.NowFiletime());
             Notify(st, e, by, element, null);
         }

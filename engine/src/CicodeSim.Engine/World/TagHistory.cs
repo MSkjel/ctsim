@@ -171,8 +171,8 @@ namespace CicodeSim.World
             _cut[k] = l[0].T;
         }
 
-        /// <summary>The oldest value the history knows of the tag (TrendTags.SeedHistory: what a
-        /// seeded trend shows before it): the value since its last write before it was watched,
+        /// <summary>The oldest value the history knows of the tag (TrendTags.Fill: what a
+        /// filled trend shows before it): the value since its last write before it was watched,
         /// else its first logged change (after a cut: the oldest change kept); false when none.</summary>
         public bool TryEarliest(string name, out double value, out ulong quality)
         {

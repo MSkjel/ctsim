@@ -168,7 +168,8 @@ namespace CicodeSim.Tests.Host
             Assert.Equal(7L, fail["request_seq"].Long);
             Assert.False(fail["success"].Bool);
             Assert.Equal("ctsim/call", fail["command"].Str);
-            Assert.Contains("handler bug", fail["message"].Str);
+            Assert.Contains("a fault in the simulator", fail["message"].Str);
+            Assert.DoesNotContain("handler bug", fail["message"].Str);
             var log = ReadMsg(r);
             Assert.Equal("ctsim/log", log["event"].Str);
             Assert.Equal("error", log["body"]["level"].Str);

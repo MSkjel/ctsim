@@ -63,11 +63,14 @@ namespace CicodeSim.Host
 
         public static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
-        /// <summary>The platform's listener for server <paramref name="id"/>.</summary>
-        public static Listener Open(string id)
+        /// <summary>The platform's listener for server <paramref name="id"/>, for clients of the
+        /// process <paramref name="onlyPid"/> alone when given (Windows).</summary>
+        public static Listener Open(string id, int? onlyPid = null)
         {
             if (IsWindows)
-                return new PipeListener("ctsim." + id);
+                return new PipeListener("ctsim." + id, onlyPid);
+            if (onlyPid != null)
+                throw new PlatformNotSupportedException("a private server needs Windows");
 #if NET
             try
             {
@@ -164,9 +167,12 @@ namespace CicodeSim.Host
         private NamedPipeServerStream? _waiting;
         private int _n;
 
-        public PipeListener(string name)
+        private readonly int? _onlyPid;
+
+        public PipeListener(string name, int? onlyPid = null)
         {
             _name = name;
+            _onlyPid = onlyPid;
             // fail now (not on the accept thread) when the name is taken
             _waiting = Create(first: true);
         }
@@ -237,6 +243,12 @@ namespace CicodeSim.Host
                     {
                         server.Dispose();
                         break;
+                    }
+                    if (_onlyPid != null && PipeAcl.ClientPid(server) != _onlyPid)
+                    {
+                        server.Dispose();
+                        Report(new IOException("another program was refused: this server is private"));
+                        continue;
                     }
                     int n = Interlocked.Increment(ref _n);
                     Hand(onClient, server, "pipe#" + n.ToString(CultureInfo.InvariantCulture));
@@ -334,6 +346,16 @@ namespace CicodeSim.Host
             return r;
         }
 #pragma warning restore CA1416
+
+        /// <summary>The process at the other end of a connected pipe, null when it is gone.</summary>
+        public static int? ClientPid(NamedPipeServerStream s) =>
+            GetNamedPipeClientProcessId(s.SafePipeHandle, out uint pid) ? (int)pid : (int?)null;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeClientProcessId(
+            Microsoft.Win32.SafeHandles.SafePipeHandle pipe,
+            out uint pid
+        );
 
 #if !NET
         [DllImport(

@@ -735,6 +735,10 @@ namespace CicodeSim.Compiler.Syntax
         /// after it (-1 = none); the items after it are still declared.</summary>
         public int StopPos = -1;
 
+        /// <summary>Why the file could not be read ('another program has it open'), null when it
+        /// was: the module is then empty but for that error.</summary>
+        public string? NotRead;
+
         public Module(string file = "", string project = "")
             : base(0, 1)
         {

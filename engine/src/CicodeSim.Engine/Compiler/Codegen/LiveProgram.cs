@@ -113,8 +113,9 @@ namespace CicodeSim.Compiler.Codegen
                 lp.StartCompiler();
                 lp.BuildAll();
                 lp._baseline = lp.BrokenFiles();
+                lp.NoteUnread("its functions are missing until it can be");
                 foreach (var f in lp.Source!.Unit.Files)
-                    if (lp._baseline.Contains(WinPath.Key(f.Path)))
+                    if (f.Module.NotRead == null && lp._baseline.Contains(WinPath.Key(f.Path)))
                         lp.Notes.Add(
                             f.Name
                                 + " does not compile"
@@ -153,8 +154,12 @@ namespace CicodeSim.Compiler.Codegen
             // compiled the project either: the RDB is what last compiled)
             var broken = lp.BrokenFiles();
             var keep = lp.SourceFiles.FindAll(f => !broken.Contains(WinPath.Key(f)));
+            lp.NoteUnread("its code from " + Path.GetFileName(rdb) + " runs");
+            var unread = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var f in lp.Source!.Unit.NotRead)
+                unread.Add(WinPath.Key(f.Path));
             foreach (string f in lp.SourceFiles)
-                if (broken.Contains(WinPath.Key(f)))
+                if (broken.Contains(WinPath.Key(f)) && !unread.Contains(WinPath.Key(f)))
                     lp.Notes.Add(
                         Path.GetFileName(f)
                             + " does not compile ("
@@ -229,6 +234,21 @@ namespace CicodeSim.Compiler.Codegen
         /// <summary>Is the source unit the code that runs?</summary>
         public bool SourceInStep => _inStep && _refused.Count == 0;
 
+        /// <summary>A note for each file of the unit that could not be read.</summary>
+        private void NoteUnread(string then)
+        {
+            foreach (var f in Source!.Unit.NotRead)
+                Notes.Add(CannotRead(f.Name, f.Module.NotRead!) + ": " + then);
+        }
+
+        /// <summary>'X.ci cannot be read (another program has it open)'.</summary>
+        internal static string CannotRead(string name, string why) => name + " cannot be read (" + why + ")";
+
+        /// <summary>Saved files a reload could not read: the next reload of any file reads them.</summary>
+        private readonly Dictionary<string, string> _unread = new Dictionary<string, string>(
+            StringComparer.Ordinal
+        );
+
         private void SetSource(List<string> files)
         {
             SourceFiles.Clear();
@@ -280,18 +300,30 @@ namespace CicodeSim.Compiler.Codegen
         {
             if (Source != null)
                 return;
+            _stamps = StampsNow(Units.ForProject(Project, UserDir));
             Source = SourceLibrary.Open(Project, UserDir, _texts);
             FrontEndMs = Source.FrontEndMs;
             Errors = Source.Errors();
         }
 
-        /// <summary>The source compiler, started when it is not yet (a program of mode 'none'
-        /// or one run from the RDB alone has none until something asks): a check of a page
-        /// field (ctsim/checkExpression) needs the unit's names.</summary>
-        public SourceLibrary EnsureSource()
+        /// <summary>The files <see cref="Source"/> was compiled from, as they were then.</summary>
+        private SourceStamps? _stamps;
+        private int _reloads;
+
+        private SourceStamps StampsNow(CompileUnit unit) =>
+            SourceStamps.Of(unit, UserDir ?? Install.Current.UserDir);
+
+        /// <summary>The source compiler for a check, started when it is not yet (a program of mode
+        /// 'none' or one run from the RDB alone has none until something asks).</summary>
+        internal LiveSource SourceNow()
         {
             StartCompiler();
-            return Source!;
+            return new LiveSource(
+                Source!,
+                _stamps!,
+                new Dictionary<string, string>(_texts, StringComparer.Ordinal),
+                _reloads
+            );
         }
 
         private void BuildAll()
@@ -326,7 +358,60 @@ namespace CicodeSim.Compiler.Codegen
             public bool Incremental;
             public string Reason = "";
             public List<Diagnostic> Errors = new List<Diagnostic>();
+
+            /// <summary>Other files this reload read, which could not be read before.</summary>
+            public List<string> AlsoRead = new List<string>();
             public double Ms;
+        }
+
+        /// <summary>Why a file cannot be read now, null when it can.</summary>
+        private static string? WhyNotRead(string file)
+        {
+            try
+            {
+                using (WinPath.OpenShared(file))
+                    return null;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return WinPath.WhyNotRead(e);
+            }
+        }
+
+        /// <summary>The files read again before a reload of <paramref name="key"/>: those the unit
+        /// or an earlier reload could not read, and can be now.</summary>
+        private List<string> Readable(string key)
+        {
+            var want = new Dictionary<string, string>(_unread, StringComparer.Ordinal);
+            if (Source != null)
+                foreach (var f in Source.Unit.NotRead)
+                    want[WinPath.Key(f.Path)] = f.Path;
+            want.Remove(key);
+            var o = new List<string>();
+            foreach (string f in want.Values)
+                if (WinPath.CanRead(f))
+                    o.Add(f);
+            return o;
+        }
+
+        /// <summary>Where a file's code comes from after it compiled again; its own errors.</summary>
+        private List<Diagnostic> Settle(string file, bool mixed)
+        {
+            string key = WinPath.Key(file);
+            var errors = ErrorsOf(file);
+            if (errors.Count == 0)
+            {
+                _refused.Remove(key);
+                // from now on this file's code comes from source, also when another file holds the
+                // link back (it then goes in with that file's fix)
+                if (mixed)
+                    AddSource(file);
+            }
+            else if (mixed && !_keys.Contains(key))
+                // a file whose code comes from the RDB keeps it (and does not hold back the
+                // others); one already from source holds them back until it compiles
+                _refused.Add(key);
+            return errors;
         }
 
         /// <summary>A file saved (text null: read it) or an unsaved buffer (text): compile it and
@@ -356,11 +441,26 @@ namespace CicodeSim.Compiler.Codegen
                 res.Ms = sw.Elapsed.TotalMilliseconds;
                 return res;
             }
+            if (text == null && WhyNotRead(file) is string why)
+            {
+                // nothing changes; the file is read again with the next reload
+                _unread[key] = file;
+                res.Errors.Add(CompileUnit.NotReadError(file, "", why));
+                res.Reason = CannotRead(Path.GetFileName(file), why) + ": the previous code keeps running";
+                res.Ms = sw.Elapsed.TotalMilliseconds;
+                return res;
+            }
             if (text != null)
                 _texts[file] = text;
             else
                 _texts.Remove(file);
+            _unread.Remove(key);
             _inStep = false;
+            _reloads++;
+            bool mixed = Mode != All && _base != null;
+            res.AlsoRead = Readable(key);
+            foreach (string f in res.AlsoRead)
+                _texts.Remove(f);
             if (Source == null)
             {
                 // the first file from source starts the compiler (the whole unit, this text in it);
@@ -372,32 +472,39 @@ namespace CicodeSim.Compiler.Codegen
             }
             else
             {
+                var now = StampsNow(Source.Unit);
+                bool whole = false;
+                foreach (string f in res.AlsoRead)
+                {
+                    whole |= !Source.Edit(f).Incremental;
+                    _stamps!.Take(f, now);
+                }
                 var e = Source.Edit(file, text);
+                if (whole || !e.Incremental)
+                    _stamps = now;
+                else if (text == null)
+                    _stamps!.Take(file, now);
                 res.Incremental = e.Incremental;
                 if (!e.Incremental)
                     res.Reason = e.Reason;
                 Errors = Source.Errors();
             }
+            foreach (string f in res.AlsoRead)
+            {
+                _unread.Remove(WinPath.Key(f));
+                Settle(f, mixed);
+            }
             // the file's own errors (the unit's list stops at the first file with an error, which
             // may be another one)
-            res.Errors = ErrorsOf(file);
-            bool mixed = Mode != All && _base != null;
+            res.Errors = Settle(file, mixed);
             if (res.Errors.Count > 0)
             {
-                // a file whose code comes from the RDB keeps it (and does not hold back the
-                // others); one already from source holds them back until it compiles
-                if (mixed && !_keys.Contains(key))
-                    _refused.Add(key);
                 res.Reason = "the file does not compile: the previous code keeps running";
                 res.Ms = sw.Elapsed.TotalMilliseconds;
                 return res;
             }
-            _refused.Remove(key);
-            // from now on this file's code comes from source, also when another file holds the
-            // link back below (it then goes in with that file's fix)
-            if (mixed)
-                AddSource(file);
             var held = new List<string>();
+            var unread = new List<string>();
             var broken = BrokenFiles();
             foreach (var f in Source!.Unit.Files)
             {
@@ -406,7 +513,17 @@ namespace CicodeSim.Compiler.Codegen
                     continue;
                 if (mixed && !_keys.Contains(fk) && _refused.Contains(fk))
                     continue;
-                held.Add(f.Name);
+                if (f.Module.NotRead != null)
+                    unread.Add(CannotRead(f.Name, f.Module.NotRead));
+                else
+                    held.Add(f.Name);
+            }
+            // (what the others miss may be in the file that cannot be read: that one is named)
+            if (unread.Count > 0)
+            {
+                res.Reason = string.Join(", ", unread) + ": the previous code keeps running";
+                res.Ms = sw.Elapsed.TotalMilliseconds;
+                return res;
             }
             if (held.Count > 0)
             {

@@ -34,6 +34,7 @@ namespace CicodeSim.Host
             if (page.IndexOf('"') >= 0 || page.IndexOf('^') >= 0)
                 throw new ArgumentException("navigate: a page name cannot hold '\"' or '^'");
             int window = Window(a) ?? 0;
+            Simulation.Invoke(() => Simulation.Pages.WindowAt(window));
             long timeout = Int(a, "timeoutMs", NavigateWaitMs);
             string how = Str(a, "how", "auto");
             if (how != "auto" && how != "workspace" && how != "pageDisplay")
@@ -103,6 +104,21 @@ namespace CicodeSim.Host
                     Ok(sink, req, b);
             }
 
+            // a step that fails answers too (it runs on the simulation thread, after the request
+            // was read: nobody else would)
+            void Guarded(Action step)
+            {
+                try
+                {
+                    step();
+                }
+                catch (Exception e)
+                {
+                    if (Interlocked.Exchange(ref answered, 1) == 0)
+                        Fail(sink, req, "ctsim/navigate", e);
+                }
+            }
+
             void ShownIn(JsonValue b)
             {
                 var w = JsonValue.NewArray();
@@ -139,7 +155,12 @@ namespace CicodeSim.Host
             {
                 try
                 {
-                    var t = Simulation.StartCall(text, done, noDebug: true, taskName: "navigate");
+                    var t = Simulation.StartCall(
+                        text,
+                        o => Guarded(() => done(o)),
+                        noDebug: true,
+                        taskName: "navigate"
+                    );
                     // the workspace is the window's (Workspace_GetWorkspaceFromName("") reads WinNumber())
                     TaskContext.Set(t, window, -1);
                     return t;
@@ -212,7 +233,7 @@ namespace CicodeSim.Host
                         timer?.Dispose();
                         try
                         {
-                            Simulation.Post(Try);
+                            Simulation.Post(() => Guarded(Try));
                         }
                         catch (ObjectDisposedException)
                         {
@@ -362,7 +383,7 @@ namespace CicodeSim.Host
                 PageDisplay(why + ": PageDisplay in window " + window.ToString(CultureInfo.InvariantCulture));
             }
 
-            Simulation.Post(Try);
+            Simulation.Post(() => Guarded(Try));
         }
     }
 }

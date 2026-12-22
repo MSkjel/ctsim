@@ -22,6 +22,36 @@
       LogicalName="CicodeSim.Data.builtins_table.json"
     />
   </ItemGroup>
+  <!-- the files ctsim.exe is built from, each with its hash (SourceState): ctsim's version
+       command tells from it whether a build is older than its source, uncommitted changes included -->
+  <Target Name="StampSources" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup>
+      <_EngineFolder>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\'))</_EngineFolder>
+    </PropertyGroup>
+    <ItemGroup>
+      <_Stamped
+        Include="$(_EngineFolder)src\CicodeSim.Engine\**\*.cs;$(_EngineFolder)src\CicodeSim.Engine\**\*.csproj;$(_EngineFolder)src\ctsim\**\*.cs;$(_EngineFolder)src\ctsim\**\*.csproj;$(_EngineFolder)src\*.targets;$(_EngineFolder)Directory.Build.props;$(_EngineFolder)..\data\builtins_table.json"
+        Exclude="$(_EngineFolder)src\*\bin\**;$(_EngineFolder)src\*\obj\**"
+      />
+    </ItemGroup>
+    <GetFileHash Files="@(_Stamped)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Items" ItemName="_Hashed" />
+    </GetFileHash>
+    <ItemGroup>
+      <_StampLine
+        Include="$([MSBuild]::MakeRelative('$(_EngineFolder)', '%(_Hashed.FullPath)'))|%(_Hashed.FileHash)"
+      />
+    </ItemGroup>
+    <WriteLinesToFile
+      File="$(IntermediateOutputPath)sources.txt"
+      Lines="@(_StampLine)"
+      Overwrite="true"
+      WriteOnlyWhenDifferent="true"
+    />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)sources.txt" LogicalName="CicodeSim.sources.txt" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <InternalsVisibleTo Include="CicodeSim.Tests" />
   </ItemGroup>

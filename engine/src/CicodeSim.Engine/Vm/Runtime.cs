@@ -158,6 +158,11 @@ namespace CicodeSim.Vm
         /// clock alone decides; set it for a paused / stepped clock so loops still yield).</summary>
         public int MaxSliceOps;
 
+        /// <summary>Simulator only: a loop that only polls waits until time moves or something it
+        /// reads changes (<see cref="LoopProbe"/>), for a host that keeps a clock going. Off, it
+        /// uses up its slices like any loop.</summary>
+        public bool ParkPolls;
+
         private static int Clamp(int v, int lo, int hi) =>
             v < lo ? lo
             : v > hi ? hi

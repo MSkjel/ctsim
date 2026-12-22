@@ -1193,6 +1193,82 @@ namespace CicodeSim.Page
             s.Trend = tr.Data != null ? TrendStateOf(tr.Data) : null;
         }
 
+        /// <summary>ctsim/fillTrendHistory: fill the history of the page's pens back over
+        /// <paramref name="seconds"/> (null: what each trend shows) with their first known values,
+        /// and draw it in the trends' states at once. Only samples: the clock, the tasks and the
+        /// page's own code stay as they are. One entry a pen: {an, pen, trend, filled, reason?},
+        /// the reason why a pen's past cannot be told.</summary>
+        internal List<JsonValue> FillTrends(double? seconds)
+        {
+            var w = Animator.World;
+            var tt = World.TrendTags.Of(w);
+            var pens = new List<JsonValue>();
+            SyncTrends();
+            foreach (var tr in Trends)
+            {
+                var d = tr.Data;
+                if (d == null)
+                    continue;
+                for (int k = 0; k < d.Pens.Length; k++)
+                {
+                    var p = d.Pens[k];
+                    if (!p.Used)
+                        continue;
+                    string why = NoPast(tt, p.Tag);
+                    long filled = 0;
+                    if (why.Length == 0)
+                    {
+                        Animator.Sampler.Want(p.Tag);
+                        long before = Known(TrendData.Samples(w, d, p));
+                        double from =
+                            seconds != null
+                                ? w.Clock.Now() - seconds.Value
+                                : w.Clock.TOfFiletime((ulong)TrendData.SampleTime(w, d, p, Math.Max(1, d.Samples)));
+                        tt.Fill((tt.Find(p.Tag) ?? tt.SpcTrend(p.Tag))?.Name ?? p.Tag, from);
+                        long after = Known(TrendData.Samples(w, d, p));
+                        filled = after - before;
+                        if (after == 0)
+                            why = "it has no good value yet";
+                    }
+                    var one = JsonValue.NewObject();
+                    one.Set("an", JsonValue.Of(tr.An));
+                    one.Set("pen", JsonValue.Of(k + 1));
+                    one.Set("trend", p.Tag);
+                    one.Set("filled", JsonValue.Of(filled));
+                    if (why.Length > 0)
+                        one.Set("reason", why);
+                    pens.Add(one);
+                }
+                (Object(tr.An)?.State ?? tr.State).Trend = TrendStateOf(d);
+            }
+            return pens;
+        }
+
+        private static long Known(double?[] values)
+        {
+            long n = 0;
+            foreach (var v in values)
+                if (v != null)
+                    n++;
+            return n;
+        }
+
+        /// <summary>Why the past of a pen cannot be told, "" when it can.</summary>
+        private string NoPast(World.TrendTags tt, string pen)
+        {
+            var r = tt.Find(pen) ?? tt.SpcTrend(pen);
+            if (tt.PenTag(r?.Name ?? pen) != null)
+                return "";
+            if (r == null)
+                return "the project has no trend or tag " + pen;
+            string call = World.TrendTags.CallIn(r.Expr);
+            if (call.Length > 0)
+                return "its expression calls " + call + ": what that gave earlier is not known";
+            return Animator.Sampler.CanSample(r)
+                ? ""
+                : "its expression is not compiled: compile the project";
+        }
+
         /// <summary>A trend object's state: period and span in seconds, the samples, mode,
         /// cursor, focus, per configured pen its trend tag, scale, colour (the flash phase's
         /// half of the drawing's pen colour) and samples oldest first, and the placed

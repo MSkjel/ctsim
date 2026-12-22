@@ -675,13 +675,17 @@ namespace CicodeSim.Page
             {
                 return CompiledPage.Load(path);
             }
-            catch (Exception e) when (e is RdbError || e is IOException)
+            catch (RdbError e)
             {
-                LogLine("page " + name + ": " + e.Message);
+                Unreadable = e.Message;
                 error = 393;
                 return null;
             }
         }
+
+        /// <summary>Why the last page that gave error 393 has no code: its compiled file is held by
+        /// another program, or damaged.</summary>
+        public string Unreadable { get; private set; } = "";
 
         /// <summary>Display a page in a window.</summary>
         public int Open(
