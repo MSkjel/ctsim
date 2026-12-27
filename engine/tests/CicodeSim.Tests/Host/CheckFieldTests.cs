@@ -105,6 +105,10 @@ namespace CicodeSim.Tests.Host
                 Assert.Empty(Warnings(sim, "MenuGetPageNode(\"NoSuchPage_m\")"));
                 Assert.Empty(Warnings(sim, "PageDisplay(\"NoSuch\" + \"Page\")"));
                 Assert.Empty(Warnings(sim, "PageDisplay(\"\")"));
+                // a name an association completes
+                Assert.Empty(Warnings(sim, "TagRead(\"?Unit?.NoSuchItem\")"));
+                Assert.Empty(Warnings(sim, "?Unit?.NoSuchItem + ?Unit?..NoSuchItem"));
+                Assert.Equal(new[] { Tag(9, ".NoSuchItem") }, Warnings(sim, "TagRead(\".NoSuchItem\")"));
                 // the name trimmed
                 Assert.Equal(
                     new[] { Page(13, "NoSuchPage_t") },
@@ -229,6 +233,34 @@ namespace CicodeSim.Tests.Host
                 Assert.Equal(2, Found("ExampleSA").Length);
                 r = sim.Invoke(() => sim.CheckFunctions("ExampleSA"));
                 Assert.All(r["warnings"].Items, w => Assert.True(w["simulated"].Bool));
+            }
+        }
+
+        [ProjectFact]
+        public void AnAlarmsPropertyIsNoUndefinedTag()
+        {
+            using (var sim = SimTestUtil.Start(SimCorpus.Example, clock: "paused"))
+            {
+                string alarm = sim.Invoke(() =>
+                    sim
+                        .World.Alarms.All()
+                        .First(a => a.Kind == "digital" && sim.World.Tags.Find(a.Tag) == null)
+                        .Tag
+                );
+                Assert.Empty(Warnings(sim, alarm + ".On"));
+                Assert.NotEmpty(Warnings(sim, alarm + ".NoSuchProperty"));
+            }
+        }
+
+        [ProjectFact]
+        public void ARangeIsReadOnlyWhereTheFieldTakesOne()
+        {
+            using (var sim = SimTestUtil.Start(SimCorpus.Example, clock: "paused"))
+            {
+                JsonValue Of(string kind) => sim.Invoke(() => sim.CheckField("1 + 2^(0, 100)", kind, ""));
+                Assert.True(Of("range")["ok"].Bool);
+                Assert.True(Of("display")["ok"].Bool);
+                Assert.False(Of("expression")["ok"].Bool);
             }
         }
 

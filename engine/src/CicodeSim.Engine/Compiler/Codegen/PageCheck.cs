@@ -317,7 +317,7 @@ namespace CicodeSim.Compiler.Codegen
         )
         {
             why = null;
-            var res = unit.CompileField(text, kind == PageFieldKind.Command ? "command" : "expression");
+            var res = unit.CompileField(text, FunctionGen.FieldKind(kind));
             if (res.Errors.Count > 0)
             {
                 why = "source error " + res.Errors[0].Name;

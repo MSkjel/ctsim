@@ -70,7 +70,7 @@ namespace CicodeSim.Tests.Builtins
                 levels.Clear();
                 var r = s.Call(fn);
                 Assert.Equal("stop", r.Outcome);
-                Assert.Equal(fn == "badEx" ? Codes.InvalidArg : Codes.TagNotFound, r.Task.Error);
+                Assert.Equal(fn == "badEx" ? Codes.PropertyNotFound : Codes.TagNotFound, r.Task.Error);
                 Assert.Equal(new[] { 1 }, levels.ToArray());
                 Assert.Equal(0, r.Task.ErrSetLevel);
             }
@@ -113,7 +113,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("Thursday, 1 October 2026 08:00:00 AM", S(s.Result("fmt", "U", 0)));
             Assert.Equal("13:00 +05:00", S(s.Result("fmt", "HH:mm zzz", 0)));
             Assert.Equal("13:00 +5", S(s.Result("fmt", "HH:mm z", 0)));
-            Assert.Equal("08:00 +00:00", S(s.Result("fmt", "HH:mm zzz", 1)));
+            Assert.Equal("08:00 +05:00", S(s.Result("fmt", "HH:mm zzz", 1)));
             Assert.Equal("2026-10-01T13:00:00.0000000+05:00", S(s.Result("fmt", "o", 0)));
             Assert.Equal("2026-10-01T08:00:00.0000000Z", S(s.Result("fmt", "o", 1)));
             Assert.Equal("13:00+05:00", S(s.Result("fmt", "HH:mmK", 0)));
@@ -191,6 +191,12 @@ namespace CicodeSim.Tests.Builtins
                     .Func("TagBrowseGetField", 2)
                     .RetValue()
                     .End();
+                pb.Function("first", "4", Types.Long)
+                    .Begin()
+                    .LoadStack(0)
+                    .Func("TagBrowseFirst", 1)
+                    .RetValue()
+                    .End();
                 pb.Function("next", "4", Types.Long)
                     .Begin()
                     .LoadStack(0)
@@ -206,14 +212,16 @@ namespace CicodeSim.Tests.Builtins
             });
             long h = s.Result("open").I;
             Assert.True(s.Result("n", h).I >= 13);
-            while (s.Result("next", h).I == 0)
+            Assert.Equal(-1, s.Result("next", h).I); // First comes first
+            Assert.Equal(0, s.Result("first", h).I);
+            do
             {
                 S(s.Result("get", h, "EQUIPMENT"));
                 S(s.Result("get", h, "CLUSTER"));
-            }
+            } while (s.Result("next", h).I == 0);
             long he = s.Result("openEq").I;
             Assert.Equal(3, s.Result("n", he).I);
-            Assert.Equal(0, s.Result("next", he).I);
+            Assert.Equal(0, s.Result("first", he).I);
             Assert.Equal("Temp", S(s.Result("get", he, "ITEM"))); // ITEM:D
             var defs = typeof(CicodeSim.World.VarTable).GetField(
                 "_defs",

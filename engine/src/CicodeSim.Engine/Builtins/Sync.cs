@@ -25,10 +25,18 @@ namespace CicodeSim.Builtins
         public const int NotInVersion = 317;
         public const int PropertyNotFound = 348;
         public const int TagNotFound = 424;
+
+        /// <summary>A subscription has no value yet.</summary>
+        public const int NoValueYet = 453;
         public const int TypeMismatch = 433;
         public const int BrowseSessionNotFound = 410;
+        public const int BrowseBof = 408;
         public const int BrowseEof = 412;
         public const int BrowseFieldNotFound = 413;
+        public const int BrowseFieldInvalid = 414;
+        public const int ClusterNotFound = 403;
+        public const int TagReadOnly = 0x2009;
+        public const int InvalidConversion = 434;
         public const int PropertyNotReady = 432;
 
         /// <summary>'Tag name exceed length limit' (a name of 255+ characters).</summary>

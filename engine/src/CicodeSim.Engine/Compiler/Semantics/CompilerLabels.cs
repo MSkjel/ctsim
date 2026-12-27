@@ -77,16 +77,23 @@ namespace CicodeSim.Compiler.Semantics
             return IfdefCodes.Contains(it.Code) ? IfdefText(it.Code, Unquoted(Arg(0)), Arg(1), Arg(2)) : "";
         }
 
-        /// <summary>IFDEF and its alarm variants: the second argument when the tag is defined (the tag
-        /// itself when that is empty), else the third. The variants look in every alarm table.</summary>
+        /// <summary>IFDEF and its alarm variants: the second argument when the tag is defined, else the
+        /// third, without its quotes ('IFDEF("x",,"0") + 1' is '0 + 1', "" is nothing); the tag itself
+        /// when that is left empty. A tag's '.Item' is no tag. The variants look in every alarm
+        /// table.</summary>
         private string IfdefText(int code, string tag, string yes, string no)
         {
+            int index = tag.IndexOf('[');
+            string name = index > 0 ? tag.Substring(0, index) : tag;
             bool defined =
-                tag.Length > 0
-                && (code == 9 ? TagDefined(tag).defined : Tags.ContainsKey("!" + Lexer.NameKey(tag)));
-            return !defined ? no
-                : yes.Length > 0 ? yes
-                : tag;
+                name.Length > 0
+                && (
+                    code == 9
+                        ? TagDefined(name, whole: true).defined
+                        : Tags.ContainsKey("!" + Lexer.NameKey(name))
+                );
+            string pick = defined ? yes : no;
+            return pick.Length > 0 ? Unquoted(pick) : tag;
         }
 
         private static string Unquoted(string s) =>

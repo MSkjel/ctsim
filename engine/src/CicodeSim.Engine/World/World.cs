@@ -14,6 +14,9 @@ namespace CicodeSim.World
         public Users Users { get; }
         public EquipDb Equipment { get; }
         public AlarmDb Alarms { get; }
+
+        /// <summary>The schedule items.</summary>
+        public EquipScheduler Scheduler { get; } = new EquipScheduler();
         public TraceWriter? Trace { get; private set; }
         private readonly List<Action> _unhook = new List<Action>();
 
@@ -36,6 +39,7 @@ namespace CicodeSim.World
             Tags = new TagDb(Unit, Clock, writeDelay);
             Users = new Users(Unit, Clock);
             Equipment = new EquipDb(Unit, Tags);
+            Equipment.States.Schedule = name => Scheduler.StateAt(name, (long)Clock.NowFiletime());
             Alarms = new AlarmDb(Unit, Tags, Clock, Users, Equipment);
             Tags.Alarms = Alarms;
         }

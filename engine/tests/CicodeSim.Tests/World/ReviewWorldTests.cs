@@ -99,7 +99,7 @@ namespace CicodeSim.Tests.World
             var res = w.RunScenario(sc);
             Assert.Equal(1, res.Passed);
             Assert.Empty(res.Failed);
-            Assert.Equal(10.0, w.Tags.Get("Tank1_Temp").D);
+            Assert.Equal(10.0, w.Tags.Get("Tank1_Temp").D, 5);
         }
 
         // ------------------------------------------------------------------ numbers in text

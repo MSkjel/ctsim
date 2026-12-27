@@ -135,6 +135,17 @@ namespace CicodeSim.Builtins
         internal Dictionary<string, DbfRow>? UnitsByName,
             UnitsByNumber;
 
+        /// <summary>The tag and equipment properties the client has loaded.</summary>
+        internal readonly World.PropertyCache Properties = new World.PropertyCache();
+
+        /// <summary>TagGetValue's own subscriptions, by scale mode, poll time and name.</summary>
+        internal readonly Dictionary<string, Subscription> Managed = new Dictionary<string, Subscription>(
+            StringComparer.OrdinalIgnoreCase
+        );
+
+        /// <summary>The tags' places in their I/O devices (read when one is asked for).</summary>
+        internal TagUnits? TagUnits;
+
         /// <summary>The compiled tables a process loaded (path key to the file).</summary>
         internal readonly Dictionary<string, CicodeSim.Compiled.RdbFile?> Compiled = new Dictionary<
             string,

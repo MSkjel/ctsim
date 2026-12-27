@@ -56,6 +56,9 @@ namespace CicodeSim.Compiler.Syntax
         public readonly string Mode;
         private readonly bool _page;
 
+        /// <summary>The page field takes the range of its value ('value^(low, high)').</summary>
+        public bool Ranged;
+
         /// <summary>Lexer and body messages.</summary>
         public List<Diagnostic> Diags;
 
@@ -77,12 +80,14 @@ namespace CicodeSim.Compiler.Syntax
         // the variable and then a new statement '(1)' (q16)
         private readonly HashSet<string> _globals;
         private readonly HashSet<string> _moduleVars = new HashSet<string>(StringComparer.Ordinal);
-        private readonly HashSet<string> _moduleArrays = new HashSet<string>(StringComparer.Ordinal);
         private HashSet<string> _locals = new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>FUNCTION-kind argument positions of the built-ins by lower-case name: the
         /// compiler parses such an argument as one name token (r2_diagB b09 .. b11); set by the unit.</summary>
         public IReadOnlyDictionary<string, HashSet<int>> Callbacks = Empty;
+
+        /// <summary>A page text that stands in a function (a compiler label's): RETURN is allowed.</summary>
+        public bool InFunction;
 
         private int _rparen = -1;
         public readonly HashSet<string> CallNames = new HashSet<string>(StringComparer.Ordinal);
@@ -485,8 +490,6 @@ namespace CicodeSim.Compiler.Syntax
                 if (scope != "GLOBAL")
                 {
                     _moduleVars.Add(Lexer.NameKey(name));
-                    if (dims.Count > 0)
-                        _moduleArrays.Add(Lexer.NameKey(name));
                 }
                 if (Cur.Kind == '=')
                 {
@@ -1001,11 +1004,14 @@ namespace CicodeSim.Compiler.Syntax
         {
             Token t = Cur;
             int line = LineOf(t);
-            if (t.Kind == K.Sg && _page && Peek().Kind == '=')
+            if (t.Kind == K.Sg && _page && (Peek().Kind == '=' || (Peek().Kind == '[' && AssignAhead())))
             {
-                // an association as the target of a page command ('?Tag?.Status.V = 0')
+                // an association as the target of a page command ('?Tag?.Status.V = 0', '?Tag?[1] = 0')
+                _i++;
                 Assoc target = MakeAssoc(t);
-                _i += 2;
+                if (Cur.Kind != '=')
+                    return null;
+                _i++;
                 return new Assign(target, ParseExpr(), t.Pos, line);
             }
             if (t.Kind == K.Name && !t.Overflow && AssignAhead())
@@ -1055,12 +1061,9 @@ namespace CicodeSim.Compiler.Syntax
             return dot > 0 && IsVar(t.Text.Substring(0, dot)) ? dot : (int?)null;
         }
 
-        /// <summary>A local or parameter (never an array) or a scalar module variable declared above.</summary>
-        private bool ScalarLocal(string name)
-        {
-            string k = Lexer.NameKey(name);
-            return _locals.Contains(k) || (_moduleVars.Contains(k) && !_moduleArrays.Contains(k));
-        }
+        /// <summary>A local or parameter: never an array (a scalar module or global variable takes an
+        /// index).</summary>
+        private bool ScalarLocal(string name) => _locals.Contains(Lexer.NameKey(name));
 
         private Stmt ParseIf()
         {
@@ -1227,6 +1230,8 @@ namespace CicodeSim.Compiler.Syntax
             _i++;
             int line = LineOf(t);
             FunctionDef? fn = _fn;
+            if (fn == null && _page && !InFunction)
+                Error(2039, t);
             if (fn == null || fn.RetType == null)
             {
                 _afterVoidReturn = true;
@@ -1260,7 +1265,7 @@ namespace CicodeSim.Compiler.Syntax
                 int bp = Bp(k);
                 if (bp == 0)
                 {
-                    if (k == '^' && _page)
+                    if (k == '^' && Ranged)
                     {
                         // the range of a page value, at the precedence of ':' (Range)
                         if (Bp(':') < minBp)
@@ -1472,11 +1477,6 @@ namespace CicodeSim.Compiler.Syntax
                 }
                 return MakeAssoc(t);
             }
-            if (k == K.Genie)
-            {
-                _i++;
-                return new GenieParam(t.SValue!, t.Pos, LineOf(t));
-            }
             if (k == K.ELSE || k == K.CASE || k == K.Eof)
                 throw Fail(2041, t, false);
             // no operand here: the compiler reports the token, takes it and goes on with a number
@@ -1491,25 +1491,31 @@ namespace CicodeSim.Compiler.Syntax
             return Placeholder(t);
         }
 
+        /// <summary>The association of <paramref name="t"/>, which has been taken, with its index.</summary>
         private Assoc MakeAssoc(Token t)
         {
             int k = t.Text.LastIndexOf('?');
-            return new Assoc(t.SValue!, t.Pos, LineOf(t), k >= 0 ? t.Text.Substring(k + 1) : "");
+            string name = t.SValue!;
+            if (name.IndexOf('?') >= 0)
+                name = t.Text.Substring(0, k + 1); // 'Pump?n?': kept as it is written
+            return new Assoc(name, t.Pos, LineOf(t), k >= 0 ? t.Text.Substring(k + 1) : "")
+            {
+                Indices = Cur.Kind == '[' ? ParseIndices() : null,
+            };
         }
 
-        /// <summary>'^ ( [sign] number , [sign] number )' after a page value (Range). Anything else
-        /// is E2020 at the token found (not probed).</summary>
+        /// <summary>'^ ( [sign] number , [sign] number )' after a page value (Range).</summary>
         private Expr ParseRange(Expr left, Token caret)
         {
             if (Cur.Kind != '(')
-                throw Fail(2020, null, false);
+                throw Fail(2019, null, false);
             _i++;
             var bounds = new List<Num>();
             foreach (int closer in new[] { ',', ')' })
             {
                 Expr num = ParseUnary();
                 if (!(num is Num nn) || num is ErrorOperand)
-                    throw Fail(2020, null, false);
+                    throw Fail(2041, null, false);
                 bounds.Add(nn);
                 if (Cur.Kind != closer)
                     throw Fail(closer == ')' ? 2011 : 2020, null, false);
@@ -1725,8 +1731,8 @@ namespace CicodeSim.Compiler.Syntax
             {
                 return null;
             }
-            if (Cur.Kind != K.Eof)
-                Error(2091);
+            if (Cur.Kind != K.Eof && !Diags.Exists(d => d.IsError))
+                Error(Cur.Kind == '.' && Cur.Glued && e is Name ? 2020 : 2023); // more than one expression
             return e;
         }
 
@@ -1738,8 +1744,6 @@ namespace CicodeSim.Compiler.Syntax
             {
                 string k = Lexer.NameKey(v.Name);
                 _moduleVars.Add(k);
-                if (v.Dims.Count > 0)
-                    _moduleArrays.Add(k);
             }
         }
 
@@ -1759,8 +1763,6 @@ namespace CicodeSim.Compiler.Syntax
                         {
                             decls.Add(v);
                             _moduleVars.Add(Lexer.NameKey(v.Name));
-                            if (v.Dims.Count > 0)
-                                _moduleArrays.Add(Lexer.NameKey(v.Name));
                         }
                         else
                             Error(2031, _toks[start]); // a FUNCTION

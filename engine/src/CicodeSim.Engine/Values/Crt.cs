@@ -266,6 +266,33 @@ namespace CicodeSim.Values
             return FloatText.Format(x, 'G', 15, false);
         }
 
+        /// <summary>_gcvt: <paramref name="digits"/> significant digits without the zeros at the end (the
+        /// '.' stays), with an exponent of three digits below 0.01 and where the digits do not reach.</summary>
+        public static string Gcvt(double x, int digits)
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            string s = x.ToString("E" + (digits - 1).ToString(ci), ci);
+            int e = s.IndexOf('E');
+            if (e < 0)
+                return s; // not a number
+            int exp = int.Parse(s.Substring(e + 1), System.Globalization.NumberStyles.AllowLeadingSign, ci);
+            string sign = s[0] == '-' ? "-" : "",
+                d = s.Substring(sign.Length, e - sign.Length).Replace(".", "").TrimEnd('0');
+            if (d.Length == 0)
+                return sign + "0.";
+            if (exp < -1 || exp >= digits)
+                return sign
+                    + d.Substring(0, 1)
+                    + "."
+                    + d.Substring(1)
+                    + (exp < 0 ? "e-" : "e+")
+                    + Math.Abs(exp).ToString("000", ci);
+            if (exp < 0)
+                return sign + "0." + d;
+            d = d.PadRight(exp + 1, '0');
+            return sign + d.Substring(0, exp + 1) + "." + d.Substring(exp + 1);
+        }
+
         /// <summary>The %a conversion.</summary>
         public static string HexFloat(double x)
         {

@@ -103,6 +103,7 @@ namespace CicodeSim.Page
             inst.RootBounds = root.Bounds;
             root.Type = inst.RootTypeElement = el.Root.Type;
             root.Extent = inst.PlacedExtent = Shift(el.Root.Extent);
+            root.PlacedRaw = inst.PlacedExtent;
             root.Bounds = inst.PlacedBounds = Shift(el.Root.Bounds);
             if (root.Dynamic && root.Metadata.Count == 0)
                 root.Metadata.AddRange(el.Root.Metadata);
@@ -126,12 +127,9 @@ namespace CicodeSim.Page
                         }
                         continue;
                     }
-                    int n = Page.NextDynamicAn;
-                    while (n > 0 && Page.Objects.ContainsKey(n))
-                        n--;
-                    if (n <= 0)
+                    int n = Page.FreeAn(0);
+                    if (n == 0)
                         return; // no AN left (the runtime's 272)
-                    Page.NextDynamicAn = n - 1;
                     var o = Page.Ensure(n);
                     o.Dynamic = true;
                     o.Parent = parent;
@@ -204,30 +202,24 @@ namespace CicodeSim.Page
         }
 
         /// <summary>DspAnMove moved the AN: its members (and their drawings, the classes' pivots)
-        /// by the same offset.</summary>
-        internal void MoveSymbol(int an, int dx, int dy)
+        /// by the same offset. False when the AN has no genie.</summary>
+        internal bool MoveSymbol(int an, int dx, int dy)
         {
             if (!_instances.TryGetValue(an, out var inst))
-                return;
+                return false;
             inst.BaseX += dx;
             inst.BaseY += dy;
             foreach (int m in inst.Members)
-                if (Page.Get(m) is AnObject o)
-                {
-                    o.MovedX += dx;
-                    o.MovedY += dy;
-                }
-            foreach (var d in inst.Drawings.Values)
+                Page.Get(m)?.Rebase(dx, dy);
+            if (Page.Get(an)?.Dynamic == true)
             {
-                if (d.Rect is Rect r)
-                    d.Rect = new Rect(r.L + dx, r.T + dy, r.R + dx, r.B + dy);
-                if (d.Bounds is Rect b)
-                    d.Bounds = new Rect(b.L + dx, b.T + dy, b.R + dx, b.B + dy);
-                if (d.PosX != null)
-                    d.PosX += dx;
-                if (d.PosY != null)
-                    d.PosY += dy;
+                Rect To(Rect r) => new Rect(r.L + dx, r.T + dy, r.R + dx, r.B + dy);
+                inst.RootExtent = To(inst.RootExtent);
+                inst.RootBounds = To(inst.RootBounds);
+                inst.PlacedExtent = To(inst.PlacedExtent);
+                inst.PlacedBounds = To(inst.PlacedBounds);
             }
+            return true;
         }
 
         /// <summary>The genie placed on the AN goes: its member objects and their rows.</summary>
@@ -278,6 +270,7 @@ namespace CicodeSim.Page
                 root.Type = inst.RootType;
                 root.Extent = inst.RootExtent;
                 root.Bounds = inst.RootBounds;
+                root.PlacedRaw = null;
             }
             Page.StructureChanged();
         }

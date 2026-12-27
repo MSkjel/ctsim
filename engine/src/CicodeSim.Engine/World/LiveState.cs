@@ -202,7 +202,7 @@ namespace CicodeSim.World
                     problems.Add(kv.Key + ": not an object of fields");
                     continue;
                 }
-                foreach (var f in kv.Value.Pairs)
+                foreach (var f in EquipDb.InSetOrder(kv.Value))
                 {
                     if (f.Value.Kind == JsonKind.Object || f.Value.Kind == JsonKind.Array || f.Value.IsNull)
                         continue;

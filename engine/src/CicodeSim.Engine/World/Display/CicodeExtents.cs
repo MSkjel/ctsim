@@ -95,9 +95,13 @@ namespace CicodeSim.World.Display
             Set(o, TextMeasure.Box(font, shown, align, o.PosX, o.PosY));
         }
 
-        /// <summary>Measure a page's static texts as the display client draws them.</summary>
+        /// <summary>Measure a page's static texts as the display client draws them (the box in the
+        /// page file is of the computer it was saved on, and of the text before its translation).</summary>
         public static void StaticTexts(DisplayState d, PageInstance p)
         {
+            // the keyboard entry line: an empty text on AN 1
+            if (p.Get(1) is AnObject entry && entry.OwnExtent == null)
+                Text(entry, d.Font(0), "", 0);
             if (p.Drawing == null)
                 return;
             foreach (var o in p.Objects.Values)
@@ -107,11 +111,12 @@ namespace CicodeSim.World.Display
                 if (dr == null || tf == null || dr.Type != 5 || tf.Orient != 1 || dr.Text!.Mode > 0)
                     continue;
                 string? caption = dr.Text.Caption;
-                if (string.IsNullOrEmpty(caption) || caption!.IndexOf("@(", StringComparison.Ordinal) < 0)
+                if (string.IsNullOrEmpty(caption))
                     continue;
-                string shown = d.Language.Localise(caption);
-                if (shown == caption)
-                    continue;
+                string shown =
+                    caption!.IndexOf("@(", StringComparison.Ordinal) < 0
+                        ? caption
+                        : d.Language.Localise(caption);
                 int height = tf.Points > 0 ? FontInfo.Dpi * tf.Points / 72 : 0;
                 if (height <= 0)
                     continue;

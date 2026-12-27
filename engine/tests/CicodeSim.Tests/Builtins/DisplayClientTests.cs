@@ -271,11 +271,9 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, w.I);
             Assert.Equal(0, TaskContext.Window(w.Task)); // the parent gets the focus
             Assert.False(s.W.Display.Windows[1].Open);
-            var nw = CallAt(s, 5, -1, "WinFree");
-            Assert.Equal(256, nw.I); // not open: raised
-            Assert.Equal(256, nw.Error);
             Assert.Equal(0, C(s, "WinFreeEx", 2).I);
             Assert.False(s.W.Display.Windows[2].Open);
+            Assert.Equal(320, CallAt(s, 5, -1, "WinFree").I); // not open: the task runs in the current one
         }
 
         [Fact]
@@ -301,9 +299,9 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0x10001, CallAt(s, 1, -1, "WinGetWndHnd").I);
             Assert.Equal(0x10001, C(s, "WndFind", "Hello").I);
             Assert.Equal(0, C(s, "WndFind", "hello").I);
-            var mv = CallAt(s, 7, -1, "WinMove", 1, 1, 1, 1);
-            Assert.Equal(256, mv.I);
-            Assert.Equal(256, mv.Error);
+            // no window 7: the window chosen last moves
+            Assert.Equal(0, CallAt(s, 7, -1, "WinMove", 1, 2, 300, 200).I);
+            Assert.Equal("2", CallAt(s, 1, -1, "PageInfo", 15).S);
             // freeing the window drops its name
             Assert.Equal(0, CallAt(s, 1, -1, "WinFree").I);
             Assert.Equal(-1, C(s, "WinNumber", "Trend").I);
@@ -396,13 +394,12 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("Page is out of your Area", s.W.Display.Windows[0].Prompt);
             Assert.Equal(261, C(s, "_PageGoto", "Nope").I);
             Assert.Equal("Invalid Page Nope", s.W.Display.Windows[0].Prompt);
-            var nw = CallAt(s, 4, -1, "_PageDisplay", "Main");
-            Assert.Equal(256, nw.I); // a window that is not open
-            Assert.Equal(256, nw.Error);
+            Assert.Equal(261, CallAt(s, 4, -1, "_PageDisplay", "Nope").I); // no window 4: this one
             Assert.Equal(1, C(s, "PageExists", "Main").I);
             Assert.Equal(0, C(s, "PageExists", "Nope").I);
             var pi = C(s, "PageInfo", 0); // no page shown yet
             Assert.Equal(256, pi.Error);
+            Assert.Equal(274, C(s, "PageInfo", 32).Error); // no such type
         }
 
         [Fact]
@@ -412,9 +409,10 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, C(s, "_PageDisplay", "Main").I);
             Assert.Equal(0, C(s, "PageSetInt", "x", 5).I);
             Assert.Equal(5, C(s, "PageGetInt", "x").I);
-            Assert.Equal(5, C(s, "PageGetInt", "X").I); // names without case
+            Assert.Equal(0, C(s, "PageGetInt", "X").I); // names with case
             Assert.Equal(0, C(s, "PageSetStr", "Tag1", "a").I);
-            Assert.Equal("a", C(s, "PageGetStr", "TAG1").S);
+            Assert.Equal("a", C(s, "PageGetStr", "Tag1").S);
+            Assert.Equal("", C(s, "PageGetStr", "TAG1").S);
             // a locked page variable (the simulator's user locked it) keeps its value
             var w0 = s.W.Display.Windows[0];
             w0.LockedVars.Add(CicodeSim.World.Display.Window.VarKey("x", false));
@@ -430,7 +428,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(2, C(s, "PageListCount").I); // each page once
             Assert.Equal(0, C(s, "PageListCurrent").I);
             Assert.Equal("Second", C(s, "PageListInfo", 1, 0).S);
-            Assert.Equal(274, C(s, "PageListInfo", 5, 0).Error);
+            Assert.Equal(Codes.OutOfRange, C(s, "PageListInfo", 5, 0).Error);
             Assert.Equal(0, C(s, "PageListDisplay", 1).I);
             Assert.Equal("Second", C(s, "PageInfo", 0).S);
             Assert.Equal(1, C(s, "PageListCurrent").I);
@@ -440,7 +438,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(800, C(s, "PageFileInfo", "Main", 0).I);
             Assert.Equal(480, C(s, "PageFileInfo", "Second", 1).I);
             var nf = C(s, "PageFileInfo", "Nope", 0);
-            Assert.Equal(274, nf.Error);
+            Assert.Equal(Codes.FileNotFound, nf.Error);
             Assert.Equal("640", C(s, "PageFileInfoEx", "Second", 0).S);
             var tr = C(s, "PageTransformCoords", 0, 10, 20, R(), R(), 2);
             Assert.Equal(0, tr.I);
@@ -518,9 +516,10 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(274, C(s, "DspAnGetPos", 5, x, y, 2).I);
             Assert.Equal(274, C(s, "DspAnGetPos", 77, x, y).I);
             Assert.Equal(5, C(s, "DspGetNearestAn", 305, 305).I);
-            Assert.Equal(1, C(s, "DspGetAnFromPoint", 110, 110).I);
-            Assert.Equal(2, C(s, "DspGetAnFromPoint", 110, 110, 1).I);
-            Assert.Equal(0, C(s, "DspGetAnFromPoint", 110, 110, 2).I);
+            // from the top down, a group after what is in it
+            Assert.Equal(2, C(s, "DspGetAnFromPoint", 110, 110).I);
+            Assert.Equal(1, C(s, "DspGetAnFromPoint", 110, 110, 2).I);
+            Assert.Equal(0, C(s, "DspGetAnFromPoint", 110, 110, 1).I);
             Assert.Equal(1, C(s, "DspAnInRgn", 2, 1, 4).I); // (100,100) in (100,100)-(160,160)
             Assert.Equal(0, C(s, "DspAnInRgn", 5, 1, 4).I);
             // DspAnMove moves the position (and what Cicode drew there)
@@ -530,11 +529,25 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, C(s, "DspAnGetPos", 5, x, y, 1).I); // the configured position stays
             Assert.Equal((300L, 300L), (Hi(x), Hi(y)));
             // dynamic ANs
-            Assert.Equal(31999, C(s, "DspAnNew", 10, 10).I);
-            Assert.Equal(31999, C(s, "DspAnNew", 10, 10).I); // one at the point already
-            Assert.Equal(31998, C(s, "DspAnNewRel", 31999, 5, 0).I);
-            Assert.Equal(0, C(s, "DspAnFree", 31999).I);
-            Assert.Null(s.W.Display.Windows[0].Page!.Get(31999));
+            Assert.Equal(7, C(s, "DspAnNew", 10, 10).I); // the page's go to 6
+            Assert.Equal(9, C(s, "DspAnNew", 10, 10).I); // a new one, the search one further on
+            Assert.Equal(11, C(s, "DspAnNewRel", 9, 5, 0).I);
+            Assert.Equal(0, C(s, "DspAnFree", 11).I); // the last one: a step back
+            Assert.Null(s.W.Display.Windows[0].Page!.Get(11));
+            Assert.Equal(12, C(s, "DspAnNew", 20, 20).I);
+            Assert.Equal(0, C(s, "DspAnFree", 7).I);
+            Assert.Equal(14, C(s, "DspAnNew", 20, 20).I);
+            // nothing is drawn on it: it stays, with no extent
+            Assert.Equal(0, C(s, "DspAnMove", 9, 400, 400).I);
+            Assert.Equal(0, C(s, "DspAnGetPos", 9, x, y).I);
+            Assert.Equal((10L, 10L), (Hi(x), Hi(y)));
+            Assert.Equal(0, C(s, "DspText", 9, 0, "abc").I);
+            Assert.Equal(0, C(s, "DspGetAnRawExtent", 9, t, l, b, r).I);
+            Assert.Equal((0L, 0L, 0L, 0L), (Hi(t), Hi(l), Hi(b), Hi(r)));
+            Assert.Equal(0, C(s, "DspAnMove", 9, 400, 400).I);
+            Assert.Equal(0, C(s, "DspAnGetPos", 9, x, y, 1).I); // its place is the configured one
+            Assert.Equal((400L, 400L), (Hi(x), Hi(y)));
+            Assert.Equal(9, C(s, "DspGetNearestAn", 402, 402).I);
             Assert.Equal(1, C(s, "DspIsVisible", 5).I);
             Assert.Equal(0, C(s, "DspShow", 5, 0).I);
             Assert.Equal(0, C(s, "DspIsVisible", 5).I);
@@ -623,7 +636,8 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal('B', C(s, "KeyBS").I);
             Assert.Equal('A', C(s, "KeyGet").I);
             Assert.Equal(0, C(s, "KeyGet").I);
-            Assert.Equal(256, CallAt(s, 9, -1, "KeyPut", 65).I);
+            Assert.Equal(0, CallAt(s, 9, -1, "KeyPut", 65).I); // no window 9: the current one's keys
+            Assert.Equal('A', C(s, "KeyGet").I);
         }
 
         [Fact]
@@ -682,15 +696,16 @@ namespace CicodeSim.Tests.Builtins
                 )
             );
             Assert.Equal(0, C(s, "_PageDisplay", "Main").I);
-            Assert.Equal(0, C(s, "DspFontHnd", "big").I); // fonts.dbf, without case
+            Assert.Equal(1, C(s, "DspFontHnd", "big").I); // fonts.dbf, without case; 0 is the system's font
             Assert.Equal(-1, C(s, "DspFontHnd", "Nope").I);
             int f = (int)C(s, "DspFont", "Segoe UI", -12, 0, 0xffffff).I;
-            Assert.Equal(1, f);
+            Assert.Equal(2, f);
             Assert.Equal(f, C(s, "DspFont", "Segoe UI", -12, 0, 0xffffff).I); // an equal font
+            Assert.Equal(1, C(s, "DspFont", "Arial", 16, 0, -1).I); // one of fonts.dbf too
             var w = s.W.Display.Windows[0];
             Assert.Equal(0, C(s, "DspStr", 5, "Big", "hello").I);
             var d = Assert.Single(w.Drawn);
-            Assert.Equal(("text", "hello", 0, 300, 300), (d.Kind, d.Text, d.Font, d.X, d.Y));
+            Assert.Equal(("text", "hello", 1, 300, 300), (d.Kind, d.Text, d.Font, d.X, d.Y));
             Assert.Contains("0:5:text:hello", host.Outputs);
             // DspText: a pixel length (modes 0 / 1) keeps the full text for the viewer to cut;
             // it is wider than 3 pixels, so bTooltip makes the full text the tip
@@ -781,11 +796,33 @@ namespace CicodeSim.Tests.Builtins
         }
 
         [Fact]
+        public void TheClickedWindowIsTheFocusedOneAndTheFirstWindowHasAName()
+        {
+            var s = MakeDisplay(out var host);
+            host.Add("Second", "Second Title");
+            var d = s.W.Display;
+            Assert.Equal("StartupWin", d.Windows[0].Name);
+            Assert.Equal(-1, C(s, "WinGetClicked").I); // no click yet
+            d.Clicked = d.Focus = 0;
+            Assert.Equal(0, C(s, "WinGetClicked").I);
+            Assert.Equal(1, C(s, "WinNew", "Second").I);
+            d.Focus = 1; // the focus went on without a click
+            Assert.Equal(-1, C(s, "WinGetClicked").I);
+        }
+
+        [Fact]
         public void ANewTaskRunsInItsCreatorsWindow()
         {
             var s = MakeData(build: pb =>
             {
-                pb.Function("Child", "", Types.Long).Begin().Func("WinNumber", 0).RetValue().End();
+                pb.Function("Child", "", Types.Long)
+                    .Begin()
+                    .ConstInt(1)
+                    .Func("Sleep", 1)
+                    .Op("Pop")
+                    .Func("WinNumber", 0)
+                    .RetValue()
+                    .End();
             });
             var host = new FakeHost();
             host.Add("Second", "Second Title");
@@ -866,7 +903,6 @@ namespace CicodeSim.Tests.Builtins
             var m = C(s, "DspAnGetMetadataAt", 0, 0, "Name");
             Assert.Equal("", m.S);
             Assert.Equal(303, m.Error);
-            Assert.Equal(303, CallAt(s, 9, -1, "DspAnGetMetadataAt", 1, 0, "Name").Error);
             Assert.Equal(269, C(s, "DspAnGetMetadataAt", 99, 0, "Name").Error);
             // DspShow: only a change of state is made; the same state gives 274, not raised
             var sh = C(s, "DspShow", 5, 1);
@@ -931,15 +967,15 @@ namespace CicodeSim.Tests.Builtins
         [Fact]
         public void AChildWindowNeedsAnOpenParent()
         {
-            // a task whose window was freed opens child windows: they get no parent, so two
-            // windows can never be each other's parent (the free of children would not end)
+            // a task whose window was freed opens child windows of the current one, so two windows
+            // can never be each other's parent (the free of children would not end)
             var s = MakeDisplay(out _);
             Assert.Equal(1, C(s, "WinNew", "Second").I);
             Assert.Equal(2, C(s, "WinNew", "Third").I);
             Assert.Equal(0, C(s, "WinFreeEx", 1).I);
             Assert.Equal(0, C(s, "WinFreeEx", 2).I);
             Assert.Equal(1, CallAt(s, 2, -1, "WinNewAt", "Second", 0, 0, 1).I); // its task's window 2 is closed
-            Assert.Equal("-1", CallAt(s, 1, -1, "PageInfo", 8).S);
+            Assert.Equal("0", CallAt(s, 1, -1, "PageInfo", 8).S); // the open one is the parent
             Assert.Equal(2, CallAt(s, 1, -1, "WinNewAt", "Third", 0, 0, 1).I);
             Assert.Equal("1", CallAt(s, 2, -1, "PageInfo", 8).S);
             Assert.Equal(0, C(s, "WinFreeEx", 1).I); // and its child
@@ -953,7 +989,6 @@ namespace CicodeSim.Tests.Builtins
             var s = MakeDisplay(out _);
             Assert.Equal(0, C(s, "_PageDisplay", "Main").I);
             Assert.Equal(303, C(s, "DspWebContentGetURL", 5).Error); // not web content
-            Assert.Equal(303, CallAt(s, 9, -1, "DspWebContentGetURL", 6).Error);
             // a Cicode string holds 255 characters: only a host value can be longer
             Assert.Equal(0, C(s, "DspWebContentSetURL", 6, Value.Str(new string('u', 300))).I);
             var g = C(s, "DspWebContentGetURL", 6);
@@ -1015,7 +1050,7 @@ namespace CicodeSim.Tests.Builtins
             var s = MakeDisplay(out _, DisplayTables);
             var d = s.W.Display;
             Assert.Equal(0, C(s, "_PageDisplay", "Main").I);
-            var big = d.Font(0)!;
+            var big = d.Font(1)!;
             Assert.Equal(
                 ("Arial", 16, 12.0, true, true, false),
                 (big.Face, big.Height, big.Points, big.Bold, big.Italic, big.Underline)
@@ -1024,12 +1059,12 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("[8432341,0]", fi["fg"].ToString()); // a label, the flash colour BLACK
             Assert.Equal("[-1,-1]", fi["bg"].ToString()); // no background: transparent
             Assert.True(fi["flash"].Bool);
-            var small = d.Font(1)!.ToJson();
+            var small = d.Font(2)!.ToJson();
             Assert.Equal(10, small["height"].Long); // a positive SIZE is pixels
             Assert.Equal("[16711680,16711680]", small["fg"].ToString());
             Assert.False(small["flash"].Bool);
             // the text output keeps '@(...)'; the viewer's JSON is localised and carries the font
-            Assert.Equal(0, C(s, "DspText", 5, 0, "@(Menu) x", 40, 2, 1).I);
+            Assert.Equal(0, C(s, "DspText", 5, 1, "@(Menu) x", 40, 2, 1).I);
             var w = d.Windows[0];
             var cmd = Assert.Single(w.Drawn);
             Assert.Equal("@(Menu) x", cmd.Text);
@@ -1072,9 +1107,12 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, C(s, "SetLanguage").I);
             Assert.False(d.Language.CaseSensitive);
             Assert.Equal("English", d.Language.Name);
-            // a width / justification after an unescaped ',' is dropped; '^,' is the text's
-            Assert.Equal("OK and A,B", DisplayLanguage.Translate("@(OK,20,C) and @(A^,B)", null));
-            Assert.Equal("@(open", DisplayLanguage.Translate("@(open", null));
+            // a width / justification after an unescaped ',' pads the text; '^,' is the text's
+            Assert.Equal(
+                "         OK          and A,B",
+                DisplayLanguage.Translate("@(OK,20,C) and @(A^,B)", null)
+            );
+            Assert.Equal("open", DisplayLanguage.Translate("@(open", null)); // unclosed: to the end
         }
 
         [Fact]
@@ -1133,17 +1171,19 @@ namespace CicodeSim.Tests.Builtins
         public void StrTruncFontMeasuresInTheFont()
         {
             var s = MakeDisplay(out _, DisplayTables);
-            var big = s.W.Display.Font(0)!;
+            var big = s.W.Display.Font(1)!;
             int w3 = TextMeasure.Width(big, "abc");
             Assert.True(w3 > 0);
-            Assert.Equal(TextMeasure.Width(big, "abcd"), C(s, "StrCalcWidth", "abcd", 0).I);
+            Assert.Equal(TextMeasure.Width(big, "abcd"), C(s, "StrCalcWidth", "abcd", 1).I);
             Assert.Equal("abc", C(s, "StrTruncFont", "abcdefgh", "Big", w3, 0).S);
             Assert.Equal("abcdefgh", C(s, "StrTruncFont", "abcdefgh", "Big", -1, 0).S);
             string e = C(s, "StrTruncFont", "abcdefgh", "Big", TextMeasure.Width(big, "abcdef"), 1).S;
             Assert.EndsWith("...", e);
             Assert.True(TextMeasure.Width(big, e) <= TextMeasure.Width(big, "abcdef"));
             Assert.Equal("abcd", C(s, "StrTruncFontHnd", "abcdefgh", 0, 4, 2).S); // characters
-            Assert.Equal("abc", C(s, "StrTruncFontHnd", "abcdefgh", -1, w3, 0).S); // -1 = the default font
+            // -1 = the font DefaultFont, here the system's: the unit has none of that name
+            w3 = TextMeasure.Width(s.W.Display.Font(0), "abc");
+            Assert.Equal("abc", C(s, "StrTruncFontHnd", "abcdefgh", -1, w3, 0).S);
         }
 
         [Fact]

@@ -217,11 +217,8 @@ namespace CicodeSim.Builtins
                 return W.I(-1);
             }
             var fl = Browse.Compile(A.S(a.Get(0)), "NAME");
-            if (!Browse.FieldsKnown(fl, Fields))
-            {
-                W.Raise(t, Codes.InvalidArg);
+            if (Browse.Refused(h, t, fl, Fields, a.Count > 2 ? A.S(a.Get(2)) : ""))
                 return W.I(-1);
-            }
             var cl = Browse.FieldSet(a.Count > 2 ? A.S(a.Get(2)) : "");
             var defs = Defs(h);
             Func<int, string, string?> get = (i, f) => Field(h, defs[i], f);
@@ -270,7 +267,7 @@ namespace CicodeSim.Builtins
             "AccumBrowsePrev",
             Doc = "1026242",
             Blocking = true,
-            Errors = "410 bad session; 412 before the first record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 before the first record, which stays the current one; 282 in foreground code (returned)"
         )]
         private static Value AccumBrowsePrev(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "Accum", -1, true);

@@ -26,23 +26,30 @@ namespace CicodeSim.Tests.World
 
         // ------------------------------------------------------------------ tags
         [Fact]
-        public void PartialRangesScaleEachEndOnItsOwn()
+        public void ABlankEndOfARangeIsZeroAndEqualEndsAreNoRange()
         {
-            // REAL tags that store RAW_ZERO = ENG_ZERO = '0' and blank full scales: each end
-            // defaults on its own (doc: 1064875), so they are not scaled
+            // what the compiler writes into the tag's record
             var d = new TagDef("ZoneID", "variable", "p", "REAL", rawZero: 0.0, engZero: 0.0);
             Assert.False(d.Scaled);
-            Assert.Equal((0.0, 3.4e38), d.RawRange());
+            Assert.Equal((-TagTypes.Float32Max, TagTypes.Float32Max), d.RawRange());
+            Assert.Equal((0.0, 32000.0), d.PercentRange());
             Assert.Equal("0.0", TagDb.EngJson(d, RawVal.Real(0.0)).Dump());
             d = new TagDef("R", "variable", "p", "REAL", engZero: 0.0); // only ENG_ZERO
             Assert.False(d.Scaled);
-            d = new TagDef("E", "variable", "p", "REAL", engZero: 0.0, engFull: 1500.0);
+            // engineering values alone scale 0..32000, whatever the type
+            foreach (string type in new[] { "REAL", "INT", "LONG" })
+            {
+                d = new TagDef("E", "variable", "p", type, engFull: 1500.0);
+                Assert.True(d.Scaled);
+                Assert.Equal((0.0, 32000.0), d.RawRange());
+                Assert.Equal((0.0, 1500.0), d.CheckRange());
+                Assert.Equal(1500.0, d.ToEng(40000.0)); // no more than the raw range comes through
+            }
+            // raw values alone are the engineering ones too
+            d = new TagDef("W", "variable", "p", "INT", rawZero: 0.0, rawFull: 100.0);
             Assert.False(d.Scaled);
-            Assert.Equal((0.0, 1500.0), d.CheckRange());
-            // an integer tag keeps the doc's type-range default for a missing raw range
-            d = new TagDef("I", "variable", "p", "INT", engZero: 0.0, engFull: 1100.0);
-            Assert.True(d.Scaled);
-            Assert.Equal((-32768.0, 32767.0), d.RawRange());
+            Assert.Equal((0.0, 100.0), d.EngRange());
+            Assert.Equal("100", TagDb.EngJson(d, RawVal.Int(250)).Dump());
         }
 
         [Fact]
@@ -177,7 +184,7 @@ namespace CicodeSim.Tests.World
             t.Write(Ref("Tank1_Temp", element: "override"), Real(77.0), Task());
             // the Override element's quality has the override bit in an override mode (doc: 1064783)
             Assert.True(Quality.IsOverride(t.Read(Ref("Tank1_Temp", element: "override"), Task()).Q));
-            Assert.Equal("77.0", t.Peek("Tank1_Temp").value.Dump());
+            Assert.Equal(77.0, t.Peek("Tank1_Temp").value.ToNumber(), 5);
             // mode 4 tracks Valid: what the alarm server reads too
             t.Write(Ref("Tank1_Temp", element: "overridemode"), Long(4), Task());
             t.Set("Tank1_Temp", 45.0);

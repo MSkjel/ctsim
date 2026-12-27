@@ -1936,7 +1936,7 @@ namespace CicodeSim.Host
                     if (f.Value.Kind == JsonKind.Object || f.Value.Kind == JsonKind.Array || f.Value.IsNull)
                         return (274, f.Key + ": a value is a text or a number", null);
                 }
-                foreach (var f in fields.Pairs)
+                foreach (var f in CicodeSim.World.EquipDb.InSetOrder(fields))
                     w.Equipment.SetRuntime(e, f.Key, f.Value.Text);
                 var o = JsonValue.NewObject();
                 foreach (var (f, v) in w.Equipment.RuntimeOf(e))
@@ -1967,7 +1967,7 @@ namespace CicodeSim.Host
             Ok(c.Sink, req, b);
         }
 
-        /// <summary>ctsim/checkExpression {text, kind? = "expression" | "command", project?}: the
+        /// <summary>ctsim/checkExpression {text, kind? = "expression" | "range" | "display" | "command", project?}: the
         /// page field compiled as the page compiler would, nothing run: {ok,
         /// errors: [{code, name, message, line, column}], warnings: [{kind, name, message, line, column}]} (kind
         /// "tag": an undefined tag; "page": fixed text naming no page). An editor checks what is
@@ -1979,8 +1979,8 @@ namespace CicodeSim.Host
             string project = Str(a, "project");
             if (kind.Length == 0)
                 kind = "expression";
-            if (kind != "expression" && kind != "command")
-                throw new ArgumentException("kind must be expression or command");
+            if (kind != "expression" && kind != "range" && kind != "display" && kind != "command")
+                throw new ArgumentException("kind must be expression, range, display or command");
             var body = Simulation.CheckField(text, kind, project);
             Ok(c.Sink, req, body);
         }
@@ -2001,7 +2001,7 @@ namespace CicodeSim.Host
             bool wait = Bool(a, "wait", true);
             long timeoutMs = Int(a, "timeoutMs", 0);
             // the display window the task runs in (CtAPI ctCicode's hWin, PROTOCOL.md): absent = 0
-            int window = Window(a) ?? -1;
+            int window = Window(a) ?? 0;
             var sink = c.Sink;
             int answered = 0;
             void Answer(CallOutcome o)

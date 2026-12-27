@@ -236,6 +236,9 @@ namespace CicodeSim.World.Display
     /// handle = the row index (guess: the runtime's own numbering is not read).</summary>
     public sealed partial class FontInfo
     {
+        /// <summary>A background that is not drawn (help 1095439).</summary>
+        public const uint Transparent = 0xFF000000u;
+
         public int Handle;
 
         /// <summary>The fonts.dbf NAME, "" for a DspFont font.</summary>
@@ -296,6 +299,21 @@ namespace CicodeSim.World.Display
             Area;
     }
 
+    /// <summary>The position and extent an object was last shown with.</summary>
+    public sealed class AnPlace
+    {
+        public readonly int X,
+            Y;
+        public readonly Rect? Extent;
+
+        public AnPlace(int x, int y, Rect? extent)
+        {
+            X = x;
+            Y = y;
+            Extent = extent;
+        }
+    }
+
     /// <summary>The page runtime's side of the display client (implemented by the page animator next to
     /// IPageController; a process without one uses <see cref="HeadlessPages"/>).</summary>
     public interface IPageRuntime
@@ -324,8 +342,9 @@ namespace CicodeSim.World.Display
         /// <summary>Place a symbol DspSym names on an AN.</summary>
         CicodeSim.Values.JsonValue? PlaceSymbol(Window w, int an, string reference, int type = 0);
 
-        /// <summary>DspAnMove moved the AN by (dx, dy): its genie's members move with it.</summary>
-        void SymbolMoved(Window w, int an, int dx, int dy);
+        /// <summary>DspAnMove moved the AN by (dx, dy): its genie's members move with it.
+        /// True when the AN has one.
+        bool SymbolMoved(Window w, int an, int dx, int dy);
 
         /// <summary>The AN's output went (DspDel, another output, DspAnFree): its genie's members go.</summary>
         void SymbolGone(Window w, int an);
@@ -442,6 +461,45 @@ namespace CicodeSim.World.Display
         /// <summary>DspShow: false hides the object (null = the animation decides).</summary>
         public bool? ShownByCicode;
 
+        /// <summary>Where the object was when it hid, null when it has not shown yet.</summary>
+        public AnPlace? Held;
+
+        /// <summary>The extent of the genie DspSym placed here, where it was placed.</summary>
+        public Rect? PlacedRaw;
+
+        /// <summary>A group's position as a point of the drawing, once its objects show.</summary>
+        public (double X, double Y)? Home;
+
+        /// <summary>A group's extent before an object in it moved, and the window's scan then.</summary>
+        public Rect? Before;
+        public long BeforeScan = -1;
+
+        /// <summary>The object's own place is another one.</summary>
+        public void Rebase(int dx, int dy)
+        {
+            Rect To(Rect r) => new Rect(r.L + dx, r.T + dy, r.R + dx, r.B + dy);
+            PosX += dx;
+            PosY += dy;
+            RawPosX += dx;
+            RawPosY += dy;
+            Extent = To(Extent);
+            Bounds = To(Bounds);
+            if (OwnExtent is Rect e)
+                OwnExtent = To(e);
+            if (OwnBounds is Rect b)
+                OwnBounds = To(b);
+            if (Home is (double, double) h)
+                Home = (h.Item1 + dx, h.Item2 + dy);
+            if (Drawing == null)
+                return;
+            if (Drawing.Rect is Rect r)
+                Drawing.Rect = To(r);
+            if (Drawing.Bounds is Rect rb)
+                Drawing.Bounds = To(rb);
+            Drawing.PosX += dx;
+            Drawing.PosY += dy;
+        }
+
         /// <summary>DspGrayButton: the grey mode of a button (0 normal).</summary>
         public int Gray;
 
@@ -483,8 +541,24 @@ namespace CicodeSim.World.Display
 
     public sealed partial class PageInstance
     {
-        /// <summary>The next dynamic AN (DspAnNew numbers from 31999 down: guess).</summary>
-        public int NextDynamicAn = 31999;
+        /// <summary>One past the AN last made. DspAnNew takes the first free one above it (the AN it
+        /// gave steps it back when it is freed next).</summary>
+        public int NewAnFrom;
+
+        /// <summary>The first free AN above <paramref name="from"/>, 0 when none is left.</summary>
+        public int FreeAn(int from)
+        {
+            int n = from + 1;
+            while (Objects.ContainsKey(n))
+                n++;
+            if (n > 31999)
+                return 0;
+            NewAnFrom = n + 1;
+            return n;
+        }
+
+        /// <summary>The ANs DspAnMove or DspShow changed: their states carry it to the viewer.</summary>
+        public readonly HashSet<int> Touched = new HashSet<int>();
 
         /// <summary>The page's drawing summary as its AN objects: size, environment, declared
         /// associations, and per AN the parent / children, name, type, extent, bounds, position,
@@ -534,7 +608,7 @@ namespace CicodeSim.World.Display
         public FontInfo? PopupMenuFont;
 
         /// <summary>The default font handle: the first font, -1 when none.</summary>
-        public int DefaultFont => Fonts.Count > 0 ? 0 : -1;
+        public int DefaultFont => Math.Max(0, FontByName("DefaultFont"));
 
         /// <summary>DspTipMode: 1 tool tips on (default on: guess), 0 off.</summary>
         public int TipMode = 1;
@@ -657,16 +731,30 @@ namespace CicodeSim.World.Display
         }
 
         // ------------------------------------------------------------------ fonts
-        /// <summary>The font table: fonts.dbf of the unit (in unit compile order, the first row
-        /// of a name wins) and the fonts DspFont made.</summary>
+        private readonly Dictionary<string, int> _fontNames = new Dictionary<string, int>(
+            StringComparer.OrdinalIgnoreCase
+        );
+
+        /// <summary>The font table: 0 the system's own font, then the fonts.dbf fonts of the unit (in
+        /// unit compile order, the first row of a name wins; names that look the same share one)
+        /// and the fonts DspFont made.</summary>
         public List<FontInfo> Fonts
         {
             get
             {
                 if (_fonts != null)
                     return _fonts;
-                var l = new List<FontInfo>();
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var l = new List<FontInfo>
+                {
+                    new FontInfo
+                    {
+                        Type = "System",
+                        Size = 12,
+                        BgOn = FontInfo.Transparent,
+                        BgOff = FontInfo.Transparent,
+                    },
+                };
+                _fontNames.Clear();
                 if (World != null)
                 {
                     try
@@ -674,17 +762,17 @@ namespace CicodeSim.World.Display
                         foreach (var (_, r) in World.Unit.Rows("fonts.dbf"))
                         {
                             string name = CitectText.Trim(r.Get("NAME"));
-                            if (name.Length == 0 || !seen.Add(name) || l.Count >= 256)
+                            if (name.Length == 0 || _fontNames.ContainsKey(name))
                                 continue;
                             // the colours are labels (BLACK, LIGHT_GREEN: Include labels.dbf) or
                             // numbers; no background = transparent (help 1095439); the flash
                             // colours (FGND_COLF / BGND_COLF) default to the steady ones
                             uint fg = Colour(World.Unit, r.Get("FGND_COLR"), 0);
-                            uint bg = Colour(World.Unit, r.Get("BGND_COLR"), 0xFF000000u);
-                            l.Add(
+                            uint bg = Colour(World.Unit, r.Get("BGND_COLR"), FontInfo.Transparent);
+                            int hnd = Add(
+                                l,
                                 new FontInfo
                                 {
-                                    Handle = l.Count,
                                     Name = name,
                                     Type = CitectText.Trim(r.Get("TYPE")),
                                     Size = (int)Num(r.Get("SIZE")),
@@ -694,6 +782,8 @@ namespace CicodeSim.World.Display
                                     BgOff = Colour(World.Unit, r.Get("BGND_COLF"), bg),
                                 }
                             );
+                            if (hnd >= 0)
+                                _fontNames[name] = hnd;
                         }
                     }
                     catch (Exception e)
@@ -726,48 +816,45 @@ namespace CicodeSim.World.Display
         }
 
         /// <summary>DspFontHnd's lookup: a fonts.dbf font by NAME (without case: guess), -1 none.</summary>
-        public int FontByName(string name)
-        {
-            name = CitectText.Trim(name);
-            if (name.Length == 0)
-                return -1;
-            foreach (var f in Fonts)
-                if (f.Name.Length > 0 && string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))
-                    return f.Handle;
-            return -1;
-        }
+        public int FontByName(string name) =>
+            Fonts.Count > 0 && _fontNames.TryGetValue(CitectText.Trim(name), out int hnd) ? hnd : -1;
 
-        /// <summary>DspFont: the handle of an equal font, else a new one; -1 when 256 are in use
-        /// (the limit is the 8-bit handle DspText accepts).</summary>
-        public int MakeFont(string type, int size, uint fgOn, uint bgOn, uint fgOff, uint bgOff)
+        /// <summary>The handle of an equal font, else <paramref name="f"/>'s in the list; -1 when 256
+        /// are in use (the limit is the 8-bit handle DspText accepts).</summary>
+        private static int Add(List<FontInfo> l, FontInfo f)
         {
-            var l = Fonts;
-            foreach (var f in l)
+            for (int i = 1; i < l.Count; i++)
                 if (
-                    string.Equals(f.Type, type, StringComparison.OrdinalIgnoreCase)
-                    && f.Size == size
-                    && f.FgOn == fgOn
-                    && f.BgOn == bgOn
-                    && f.FgOff == fgOff
-                    && f.BgOff == bgOff
-                    && f.Name.Length == 0
+                    string.Equals(l[i].Type, f.Type, StringComparison.OrdinalIgnoreCase)
+                    && l[i].Size == f.Size
+                    && l[i].FgOn == f.FgOn
+                    && l[i].BgOn == f.BgOn
+                    && l[i].FgOff == f.FgOff
+                    && l[i].BgOff == f.BgOff
                 )
-                    return f.Handle;
+                    return i;
             if (l.Count >= 256)
                 return -1;
-            var nf = new FontInfo
-            {
-                Handle = l.Count,
-                Type = type,
-                Size = size,
-                FgOn = fgOn,
-                BgOn = bgOn,
-                FgOff = fgOff,
-                BgOff = bgOff,
-            };
-            l.Add(nf);
-            return nf.Handle;
+            f.Handle = l.Count;
+            l.Add(f);
+            return f.Handle;
         }
+
+        /// <summary>DspFont: the handle of an equal font (one of fonts.dbf too), else a new one; -1
+        /// when the table is full.</summary>
+        public int MakeFont(string type, int size, uint fgOn, uint bgOn, uint fgOff, uint bgOff) =>
+            Add(
+                Fonts,
+                new FontInfo
+                {
+                    Type = type,
+                    Size = size,
+                    FgOn = fgOn,
+                    BgOn = bgOn,
+                    FgOff = fgOff,
+                    BgOff = bgOff,
+                }
+            );
 
         public FontInfo? Font(int handle) => handle >= 0 && handle < Fonts.Count ? Fonts[handle] : null;
 

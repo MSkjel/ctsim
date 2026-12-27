@@ -47,13 +47,13 @@ namespace CicodeSim.Tests.Builtins
             return new Res { V = r, Task = t };
         }
 
-        private static (long T, long L, long B, long R) Extent(Sim s, int an)
+        private static (long T, long L, long B, long R) Extent(Sim s, int an, string of = "DspGetAnExtent")
         {
             Value t = Ref(Value.Long(0)),
                 l = Ref(Value.Long(0)),
                 b = Ref(Value.Long(0)),
                 r = Ref(Value.Long(0));
-            Assert.Equal(0, C(s, "DspGetAnExtent", an, t, l, b, r).I);
+            Assert.Equal(0, C(s, of, an, t, l, b, r).I);
             return (A.I(Held(t)), A.I(Held(l)), A.I(Held(b)), A.I(Held(r)));
         }
 
@@ -158,7 +158,7 @@ namespace CicodeSim.Tests.Builtins
                 WriteLibrary(Path.Combine(MainDir, "icons_test.ctl"), "page", 100, 115, (100, 100, 116, 116))
             );
             int an = (int)C(s, "DspAnNew", 1150, 148).I;
-            Assert.Equal((148L, 1150L, 148L, 1150L), Extent(s, an)); // a new AN: its point
+            Assert.Equal((0L, 0L, 0L, 0L), Extent(s, an)); // a new AN: nothing is drawn
             Assert.Equal(0, C(s, "DspSym", an, "icons_test.page", 1).I);
             // origin (100, 115) on (1150, 148): the 16 x 16 icon above-right of the point
             Assert.Equal((133L, 1150L, 149L, 1166L), Extent(s, an));
@@ -168,9 +168,9 @@ namespace CicodeSim.Tests.Builtins
             // DspAnMove takes the symbol and its extent along
             Assert.Equal(0, C(s, "DspAnMove", an, 1200, 200).I);
             Assert.Equal((185L, 1200L, 201L, 1216L), Extent(s, an));
-            // DspDel: the AN's point again
+            // DspDel: nothing again
             Assert.Equal(0, C(s, "DspDel", an).I);
-            Assert.Equal((200L, 1200L, 200L, 1200L), Extent(s, an));
+            Assert.Equal((0L, 0L, 0L, 0L), Extent(s, an));
             // a library the simulator cannot find leaves the point
             Assert.Equal(0, C(s, "DspSym", an, "nolib.page", 1).I);
             Assert.Equal((200L, 1200L, 200L, 1200L), Extent(s, an));
@@ -228,9 +228,10 @@ namespace CicodeSim.Tests.Builtins
             // a pixel length cuts the shown text (mode 0)
             Assert.Equal(0, C(s, "DspText", an, -1, "abcdefghij", 20, 0, 0).I);
             Assert.True(Extent(s, an).R - 300 <= 20);
-            // empty text: the point (SA's 'empty tab problem')
+            // empty text: no size, where the text would start (SA's 'empty tab problem')
             Assert.Equal(0, C(s, "DspText", an, -1, "").I);
-            Assert.Equal((200L, 300L, 200L, 300L), Extent(s, an));
+            long top = Box(s, "abc", 0, 300, 200).Item1;
+            Assert.Equal((top, 300L, top, 300L), Extent(s, an));
         }
 
         [Fact]
@@ -269,11 +270,11 @@ namespace CicodeSim.Tests.Builtins
             // (a drawn shape reports the area it draws: its extent grown by a pixel each side,
             // SA NavigationLink.ci 'DspGetAnWidth returns 2 pixels larger')
             Assert.Equal((9L, 9L, 31L, 51L), Extent(s, 5));
-            // a Cicode object follows its output, and returns to its own extent on DspDel
+            // a Cicode object follows its output, and is nowhere after DspDel
             Assert.Equal(0, C(s, "DspText", 6, -1, "abc").I);
             Assert.Equal(Box(s, "abc", 0, 100, 100), Extent(s, 6));
             Assert.Equal(0, C(s, "DspDel", 6).I);
-            Assert.Equal((100L, 100L, 101L, 101L), Extent(s, 6));
+            Assert.Equal((0L, 0L, 0L, 0L), Extent(s, 6));
         }
 
         [Fact]
@@ -311,7 +312,7 @@ namespace CicodeSim.Tests.Builtins
                     },
                 }
             );
-            // a caption without '@(' keeps the rect CtDraw measured
+            // a caption without '@(' too: the rect in the page is of the computer it was saved on
             d.Add(
                 new DrawObject
                 {
@@ -340,7 +341,10 @@ namespace CicodeSim.Tests.Builtins
             var want = TextMeasure.Box("Arial", 16, true, false, false, false, "Current Filter:", 0, 416, 62);
             Assert.Equal(((long)want.T, (long)want.L, (long)want.B, (long)want.R), Extent(s, 7));
             Assert.True(want.R < 535);
-            Assert.Equal((10L, 10L, 30L, 99L), Extent(s, 8));
+            var plain = TextMeasure.Box("Arial", 16, false, false, false, false, "Plain", 0, 10, 25);
+            Assert.Equal(((long)plain.T, (long)plain.L, (long)plain.B, (long)plain.R), Extent(s, 8));
+            // the raw extent stays the page's
+            Assert.Equal((10L, 10L, 30L, 99L), Extent(s, 8, "DspGetAnRawExtent"));
         }
 
         [ProjectFact]

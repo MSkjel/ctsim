@@ -409,12 +409,7 @@ namespace CicodeSim.Compiler.Codegen
             {
                 FieldResult res;
                 lock (unit)
-                    res = unit.CompileField(
-                        text,
-                        kind == PageFieldKind.Command ? "command" : "expression",
-                        project,
-                        table
-                    );
+                    res = unit.CompileField(text, FunctionGen.FieldKind(kind), project, table);
                 if (res.Errors.Count > 0)
                 {
                     var d = res.Errors[0];

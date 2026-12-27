@@ -52,7 +52,6 @@ namespace CicodeSim.Vm
         /// halts the task (the debugger's error report).</summary>
         public ErrorReportHook? ErrorReport;
         public Action<string>? Log;
-        public Func<bool> OtherWork = () => false;
         public readonly Dictionary<string, int> NotSimulatedCounts = new Dictionary<string, int>(
             StringComparer.Ordinal
         );
@@ -115,6 +114,54 @@ namespace CicodeSim.Vm
                 _codes[key] = c;
             }
             return c;
+        }
+
+        private readonly Dictionary<Function, bool> _tagReaders = new Dictionary<Function, bool>();
+        private readonly Dictionary<Function, HashSet<string>> _tagsRead =
+            new Dictionary<Function, HashSet<string>>();
+
+        /// <summary>The function, or one it calls, reads a tag by name in its code (a new task waits for
+        /// those before its first turn).</summary>
+        public bool ReadsTags(Function func)
+        {
+            if (!_tagReaders.TryGetValue(func, out bool reads))
+                _tagReaders[func] = reads = TagReads(func).GetEnumerator().MoveNext();
+            return reads;
+        }
+
+        /// <summary>The names of the tags the function, or one it calls, reads by name in its code.</summary>
+        public HashSet<string> TagsRead(Function func, Func<TagRef, string?> name)
+        {
+            if (!_tagsRead.TryGetValue(func, out var tags))
+            {
+                _tagsRead[func] = tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var r in TagReads(func))
+                    if (name(r) is string s)
+                        tags.Add(s);
+            }
+            return tags;
+        }
+
+        private IEnumerable<TagRef> TagReads(Function func)
+        {
+            var seen = new HashSet<Function> { func };
+            var todo = new Stack<Function>(seen);
+            while (todo.Count > 0)
+            {
+                var code = CodeFor(todo.Pop());
+                for (int i = 0; i < code.Ins.Length; i++)
+                {
+                    Ins x = code.Ins[i];
+                    if (x.Op == Op.Load)
+                        yield return (TagRef)x.O!;
+                    else if (x.Op == Op.FuncCallByLookup || x.Op == Op.FuncCallByName)
+                    {
+                        var f = ResolveCall(code, i, (string?)x.O);
+                        if (f != null && seen.Add(f))
+                            todo.Push(f);
+                    }
+                }
+            }
         }
 
         /// <summary>Decoded code blocks kept (page expressions, run-time call text); past it the
@@ -279,6 +326,8 @@ namespace CicodeSim.Vm
             // resolved their FuncCallByLookup targets by name in the old library: decoded again at
             // their next use, they call the new code (an animator over this VM: its pages)
             _blocks.Clear();
+            _tagReaders.Clear();
+            _tagsRead.Clear();
             return n;
         }
 
@@ -527,6 +576,11 @@ namespace CicodeSim.Vm
         /// tasks that are not probed by the slice, a probed one by what it does.</summary>
         public long Effects { get; private set; }
 
+        /// <summary>Set by the host in a built-in that showed a page whose drawing has not come
+        /// yet: the call returns once this answers true. (The runtime reads the page file first;
+        /// the code after the call looks its objects up.)</summary>
+        public Func<bool>? Await;
+
         /// <summary>Something outside the tasks changed (a client's command).</summary>
         public void Affect() => Effects++;
 
@@ -740,6 +794,21 @@ namespace CicodeSim.Vm
             }
             if (task.Unwinding)
                 return BHalted;
+            if (Await != null)
+            {
+                var ready = Await;
+                Await = null;
+                if (!r.IsBlock && !task.Foreground && Scheduler?.LastStepped == task)
+                {
+                    Value answer = r;
+                    task.Wait = new Wait(TaskState.Wait, Table.Name(idx))
+                    {
+                        Poll = ready,
+                        Result = () => answer,
+                    };
+                    r = Value.Block;
+                }
+            }
             int ret = idx >= 0 && idx < _ret.Length ? _ret[idx] : Types.Void;
             if (r.IsBlock)
             {

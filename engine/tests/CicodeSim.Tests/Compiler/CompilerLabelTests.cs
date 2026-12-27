@@ -49,12 +49,28 @@ namespace CicodeSim.Tests.Compiler
                 );
                 Table(
                     Path.Combine(dir, "variable.dbf"),
-                    new[] { "NAME", "TYPE", "ADDR", "ENG_FULL", "ENG_UNITS" },
+                    new[] { "NAME", "TYPE", "ADDR", "ENG_FULL", "ENG_UNITS", "EQUIP", "ITEM" },
                     new[]
                     {
-                        new[] { "Level", "REAL", "R1", "12.5", "m3" },
-                        new[] { "Steps", "INT", "I1[10]", "40", "" },
+                        new[] { "Level", "REAL", "R1", "12.5", "m3", "", "" },
+                        new[] { "Steps", "INT", "I1[10]", "40", "", "", "" },
+                        new[] { "Pump_Run", "INT", "I20", "", "", "Line1.Pump", "Run" },
                     }
+                );
+                Table(
+                    Path.Combine(dir, "equip.dbf"),
+                    new[] { "NAME" },
+                    new[] { new[] { "Line1.Pump" }, new[] { "Line1" } }
+                );
+                Table(
+                    Path.Combine(dir, "trend.dbf"),
+                    new[] { "NAME", "EQUIP", "ITEM" },
+                    new[] { new[] { "Pump_Flow", "Line1.Pump", "Flow" } }
+                );
+                Table(
+                    Path.Combine(dir, "digalm.dbf"),
+                    new[] { "TAG", "EQUIP", "ITEM" },
+                    new[] { new[] { "Pump_Trip", "Line1.Pump", "Trip" } }
                 );
                 var unit = Units.ForProject(dir, tmp.Path);
                 unit.CompiledAt = new DateTime(2026, 3, 9, 7, 5, 2);
@@ -145,6 +161,82 @@ namespace CicodeSim.Tests.Compiler
                 new long[] { 2, 3, 4, 5 },
                 code.Code.Ins.Where(i => i.Op == Op.Line).Select(i => (long)i.L)
             );
+        }
+
+        /// <summary>The value IFDEF("tag", 1, 0) gives.</summary>
+        private static long IsDefined(CompileUnit unit, string tag)
+        {
+            var node = unit.CompileField("IFDEF(\"" + tag + "\", 1, 0)", "expression", "LbProj").Node;
+            var code = FunctionGen.PageField(unit, _tags, node, PageFieldKind.Expression);
+            return code.Code.Ins.Single(i => i.Op == Op.Const).L;
+        }
+
+        [Fact]
+        public void AnEquipmentReferenceIsDefinedWhenAVariableTagHasTheItem()
+        {
+            var unit = Unit("FUNCTION F()\r\nEND\r\n");
+            Assert.Equal(1, IsDefined(unit, "Line1.Pump.Run"));
+            Assert.Equal(1, IsDefined(unit, "Level"));
+            // the reference itself, nothing after it
+            Assert.Equal(0, IsDefined(unit, "line1.pump.run.Field"));
+            Assert.Equal(0, IsDefined(unit, "Line1.Pump.Trip.Active"));
+            Assert.Equal(0, IsDefined(unit, "Level.V"));
+            Assert.Equal(0, IsDefined(unit, "Line1.Pump.Speed"));
+            Assert.Equal(0, IsDefined(unit, "Line1.Pump.Flow"));
+            Assert.Equal(0, IsDefined(unit, "Line1.Pump"));
+            Assert.Equal(0, IsDefined(unit, "Line2.Pump.Run"));
+        }
+
+        [Fact]
+        public void ADisplayedTagThatIsNotDefinedHasNoFormat()
+        {
+            var unit = Unit("FUNCTION F()\r\nEND\r\n");
+            int Formats(string text) =>
+                FunctionGen
+                    .PageField(
+                        unit,
+                        _tags,
+                        unit.CompileField(text, "expression", "LbProj").Node,
+                        PageFieldKind.Display
+                    )
+                    .Code.Ins.Count(i => i.Op == Op.StringFmt);
+            Assert.Equal(1, Formats("Line1.Pump.Run"));
+            Assert.Equal(0, Formats("Line1.Pump.Speed"));
+        }
+
+        [Fact]
+        public void ACallOfALabelIsCompiledWhereItIsRun()
+        {
+            string dir = CodegenReloadTests.NewProject(
+                ("a.ci", CodegenReloadTests.A),
+                ("b.ci", CodegenReloadTests.B)
+            );
+            try
+            {
+                Table(
+                    Path.Combine(dir, "labels.dbf"),
+                    new[] { "NAME", "EXPR" },
+                    Labels.Select(l => new[] { l.Item1, l.Item2 })
+                );
+                using var sim = new CicodeSim.Sim.Simulation(
+                    new CicodeSim.Sim.SimulationOptions
+                    {
+                        ProjectDir = dir,
+                        Compile = CicodeSim.Sim.CodeSource.All,
+                        StartAlarms = false,
+                    }
+                );
+                sim.Start();
+                var answers =
+                    new System.Collections.Concurrent.BlockingCollection<CicodeSim.Sim.CallOutcome>();
+                sim.Invoke(() => sim.StartCall("IfDef(\"None\", 1, 3 + 4)", answers.Add));
+                Assert.True(answers.TryTake(out var o, 15000));
+                Assert.Equal(("stop", "7"), (o!.State, o.Result));
+            }
+            finally
+            {
+                CodegenReloadTests.Drop(dir);
+            }
         }
 
         [Fact]

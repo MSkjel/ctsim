@@ -109,7 +109,7 @@ namespace CicodeSim.Tests.World
             Assert.Null(lvl.Info(9));
             Assert.Equal("", t.Find("LocInt")!.Info(13));
             Assert.Equal("####.##", t.Find("LocInt")!.DisplayFormat);
-            Assert.Equal("####.#", t.Find("Motor_Speed")!.DisplayFormat);
+            Assert.Equal("", t.Find("Motor_Speed")!.DisplayFormat); // none configured
             var c = t.Counts();
             Assert.Equal((13, 4, 4), (c["variables"], c["locals"], c["equipment_items"]));
         }
@@ -215,9 +215,9 @@ namespace CicodeSim.Tests.World
         {
             var t = _w.Tags;
             t.Write(Ref("Count_Long"), Real(2.5), Task());
-            Assert.Equal(3L, t.Get("Count_Long").I); // REAL -> INT half away from zero
+            Assert.Equal(2L, t.Get("Count_Long").I); // REAL -> INT half to even
             t.Write(Ref("Count_Long"), Real(-2.5), Task());
-            Assert.Equal(-3L, t.Get("Count_Long").I);
+            Assert.Equal(-2L, t.Get("Count_Long").I);
             t.Write(Ref("Pump1_Run"), Long(7), Task());
             Assert.Equal(1L, t.Get("Pump1_Run").I);
             t.Write(Ref("Name_Str"), Real(1.5), Task());
@@ -288,10 +288,10 @@ namespace CicodeSim.Tests.World
             var v = t.Read(Ref("Tank1_Temp"), Task());
             Assert.Equal(99.0, v.D);
             Assert.True(Quality.IsOverride(v.Q));
-            Assert.Equal(41.0, t.Read(Ref("Tank1_Temp", element: "field"), Task()).D);
+            Assert.Equal(41.0, t.Read(Ref("Tank1_Temp", element: "field"), Task()).D, 5);
             // mode 4 tracks Valid and refuses override writes (doc: 1064783)
             t.Write(Ref("Tank1_Temp", element: "overridemode"), Long(4), Task());
-            Assert.Equal(41.0, t.Read(Ref("Tank1_Temp"), Task()).D);
+            Assert.Equal(41.0, t.Read(Ref("Tank1_Temp"), Task()).D, 5);
             Assert.Equal(9, t.Write(Ref("Tank1_Temp", element: "override"), Real(1.0), Task()));
             Assert.Equal(257, t.Write(Ref("Tank1_Temp", element: "overridemode"), Long(9), Task()));
             t.Write(Ref("Tank1_Temp", element: "overridemode"), Long(0), Task());

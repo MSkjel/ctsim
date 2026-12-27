@@ -91,6 +91,14 @@ namespace CicodeSim.World
         public static readonly ulong QualityCommFailure = Make(Bad, BadCommFailure);
         public static readonly ulong QualityWaiting = Make(Bad, BadWaitingForIniData);
 
+        /// <summary>A subscription's before its first value, and that of a tag nobody has.</summary>
+        public static readonly ulong QualitySubscribing = Make(
+            Bad,
+            BadWaitingForIniData,
+            extended: ExtCommIoserverBad
+        );
+        public static readonly ulong QualityNoTag = Make(Bad, extended: ExtInvalidTag);
+
         public static int General(ulong q) => (int)((q & 0xFF) >> 6);
 
         public static int Substatus(ulong q) => (int)(((q & 0xFF) >> 2) & 0xF);

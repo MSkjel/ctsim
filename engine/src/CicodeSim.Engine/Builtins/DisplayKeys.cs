@@ -420,7 +420,7 @@ namespace CicodeSim.Builtins
             "AssScaleStr",
             Doc = "1192673",
             Errors = "274 the argument is not associated or is a literal; the reference's cluster errors 403 / 404; TagScaleStr's errors (raised, \"\")",
-            Notes = "\"\" without a window. TagScaleStr(the reference (AssInfo's argument rules), Percent, EngUnits, its cluster, CachedMode): the scale value in the tag's format. 432 'Property not ready' would be raised as under ErrSet(1); the simulated tag database never answers it."
+            Notes = "\"\" without a window. TagScaleStr(the reference (AssInfo's argument rules), Percent, EngUnits, its cluster, CachedMode): the scale value in the tag's format. 432 'Property not ready' (raised) in CachedMode 1 until the tag's properties are here."
         )]
         private static Value AssScaleStr(SimHost h, CicodeTask t, ArgList a) => Scale(h, t, a);
 

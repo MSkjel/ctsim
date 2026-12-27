@@ -121,7 +121,7 @@ namespace CicodeSim.Page
 
         private void Sample(string trend, byte[] code)
         {
-            var t = _a.RunForeground(code, _rdb!.Program, _a.Display.DefaultWindow, -1, "trend.sample");
+            var t = _a.RunForeground(code, _rdb!.Program, _a.Display.Current, -1, "trend.sample");
             double v = Trends_Invalid;
             ulong q = 0;
             if (t.State == TaskState.Stop && t.Result != null)

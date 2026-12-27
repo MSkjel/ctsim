@@ -39,7 +39,7 @@ namespace CicodeSim.Builtins
         [Builtin(
             "DspFontHnd",
             Doc = "1104668",
-            Notes = "The handle of a fonts.dbf font of the unit by NAME (without case: guess; handles in unit order, guess), -1 when none."
+            Notes = "The handle of a fonts.dbf font of the unit by NAME (without case: guess), -1 when none. Handles from 1 in unit order; fonts that look the same share one."
         )]
         private static Value DspFontHnd(SimHost h, CicodeTask t, ArgList a) =>
             W.I(D(h).FontByName(A.S(a.Get(0))));
@@ -49,14 +49,18 @@ namespace CicodeSim.Builtins
             Doc = "1104667",
             Effects = "creates a font (the display client's font table)",
             Errors = "a full font table (256): error 274 and a hardware alarm, -1",
-            Notes = "The handle of an equal font made before, else a new one (after the fonts.dbf fonts). The off colours default to the on colours (guess)."
+            Notes = "The handle of an equal font (one of fonts.dbf too), else a new one after them. A transparent off colour (0xFF000000, the default) is the on colour."
         )]
         private static Value DspFont(SimHost h, CicodeTask t, ArgList a)
         {
             uint fgOn = (uint)A.I(a.Get(2)),
                 bgOn = (uint)A.I(a.Get(3));
-            uint fgOff = a.Count > 4 && !a[4].IsNothing ? (uint)A.I(a[4]) : fgOn;
-            uint bgOff = a.Count > 5 && !a[5].IsNothing ? (uint)A.I(a[5]) : bgOn;
+            uint Off(int i, uint on) =>
+                a.Count > i && !a[i].IsNothing && (uint)A.I(a[i]) != FontInfo.Transparent
+                    ? (uint)A.I(a[i])
+                    : on;
+            uint fgOff = Off(4, fgOn),
+                bgOff = Off(5, bgOn);
             int hnd = D(h).MakeFont(A.S(a.Get(0)), (int)A.I(a.Get(1)), fgOn, bgOn, fgOff, bgOff);
             if (hnd < 0)
                 h.RaiseHardware(t.Vm, 274, "DspFont", "no free font", SimHost.AnimationDevice);

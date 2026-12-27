@@ -125,7 +125,7 @@ namespace CicodeSim.Tests.Vm
             Assert.Equal(0, Vi("StrToChar", ""));
             Assert.Equal("00ff", Vs("HexToStr", 255, 4));
             Assert.Equal("ffffffff", Vs("HexToStr", -1, 0));
-            Assert.Equal("abc", Vs("StrClean", "a\tb\u0001c"));
+            Assert.Equal("a\tbc", Vs("StrClean", "a\tb\u0001c")); // a tab stays
         }
 
         [Fact]

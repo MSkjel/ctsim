@@ -370,7 +370,7 @@ namespace CicodeSim.Builtins
         internal readonly HandleTable<CicodeQueue> Queues = new HandleTable<CicodeQueue>();
         internal readonly HandleTable<FmtTemplate> Formats = new HandleTable<FmtTemplate>();
         internal readonly HandleTable<Subscription> Subscriptions = new HandleTable<Subscription>();
-        internal readonly HandleTable<BrowseSession> Browses = new HandleTable<BrowseSession>();
+        internal readonly BrowseSessions Browses = new BrowseSessions();
         internal readonly HandleTable<string> Resolves = new HandleTable<string>();
 
         /// <summary>ErrSetHw's device status: (device type, device) to error.</summary>

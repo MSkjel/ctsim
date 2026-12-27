@@ -86,8 +86,8 @@ namespace CicodeSim.Tests.World
             Assert.Equal(0, t.Error);
             w.Tags.Set("Tank1_Temp", 160.0);
             t = run.Call("Pct").Task;
-            Assert.Equal(100.0, t.Result!.Value.D); // clamped, op error 257
-            Assert.Equal(257, t.Error);
+            Assert.Equal(100.0, t.Result!.Value.D); // the I/O server passes on no more than the raw range
+            Assert.Equal(0, t.Error);
             Assert.True(
                 w.Tags.TryScale(Ref("Tank1_Level"), null!, out double z, out double f)
                     && z == 0.0
@@ -128,7 +128,7 @@ namespace CicodeSim.Tests.World
             r = run.Call("HotUnchecked");
             Assert.Equal("stop", r.Outcome);
             Assert.Equal(0, r.Task.ExprError);
-            Assert.Equal(200.0, w.Tags.Get("Tank1_Temp").D);
+            Assert.Equal(150.0, w.Tags.Get("Tank1_Temp").D); // written, and read back at the range's end
             w.Clock.Advance(1);
             Assert.Single(w.Alarms.HardwareAlarms);
         }

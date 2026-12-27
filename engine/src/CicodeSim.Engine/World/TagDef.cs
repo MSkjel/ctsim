@@ -238,7 +238,9 @@ namespace CicodeSim.World
             _rf,
             _ez,
             _ef;
-        private bool _scaled;
+        private bool _scaled,
+            _limited,
+            _ranged;
         private readonly string _key;
 
         private static readonly string[] NoCustom = { "", "", "", "", "", "", "", "" };
@@ -331,47 +333,58 @@ namespace CicodeSim.World
                 : (double.NegativeInfinity, double.PositiveInfinity);
         }
 
+        /// <summary>The compiler's rule: a blank end is 0, and a pair with equal ends is none. Without
+        /// raw values the engineering ones scale 0..32000, whatever the type; without engineering
+        /// values they are the raw ones; without either both are the type's range.</summary>
         private void Ranges()
         {
             if (_haveRanges)
                 return;
-            var (tlo, thi) = TypeRange();
-            double? lo = RawZero,
-                hi = RawFull;
-            double rlo,
-                rhi;
-            if (Type == Types.Real || Type == Types.String || Kind == Local)
-            {
-                rlo = lo ?? (EngZero ?? tlo);
-                rhi = hi ?? (EngFull ?? thi);
-            }
-            else
-            {
-                rlo = lo ?? tlo;
-                rhi = hi ?? thi;
-            }
-            double ez = EngZero ?? rlo,
-                ef = EngFull ?? rhi;
+            var (rlo, rhi) = TypeRange();
+            double lo = RawZero ?? 0,
+                hi = RawFull ?? 0,
+                ez = EngZero ?? 0,
+                ef = EngFull ?? 0;
+            bool raw = lo != hi,
+                eng = ez != ef;
+            if (Kind == Local && !raw)
+                (lo, hi, raw) = (ez, ef, eng); // no device: no raw values of its own
+            if (raw)
+                (rlo, rhi) = (lo, hi);
+            else if (eng)
+                (rlo, rhi) = (0, 32000);
+            if (!eng)
+                (ez, ef) = (rlo, rhi);
             _rz = rlo;
             _rf = rhi;
             _ez = ez;
             _ef = ef;
-            _scaled = Type != Types.Digital && Type != Types.String && !(rlo == ez && rhi == ef);
+            bool number = Type != Types.Digital && Type != Types.String;
+            _scaled = number && !(rlo == ez && rhi == ef);
+            _ranged = raw || eng;
+            _limited = number && Kind != Local && _ranged;
             _haveRanges = true;
         }
 
-        /// <summary>(raw zero, raw full): each end the configured one, else the type's end.</summary>
+        /// <summary>(raw zero, raw full).</summary>
         public (double lo, double hi) RawRange()
         {
             Ranges();
             return (_rz, _rf);
         }
 
-        /// <summary>(eng zero, eng full): each end the configured one, else the raw end.</summary>
+        /// <summary>(eng zero, eng full).</summary>
         public (double lo, double hi) EngRange()
         {
             Ranges();
             return (_ez, _ef);
+        }
+
+        /// <summary>The range a percentage is of: without configured values 0..32000, whatever the type.</summary>
+        public (double lo, double hi) PercentRange()
+        {
+            Ranges();
+            return _ranged ? (_ez, _ef) : (0, 32000);
         }
 
         public bool Scaled
@@ -398,9 +411,17 @@ namespace CicodeSim.World
             }
         }
 
-        public double ToEng(double raw)
+        /// <summary>A raw value as the I/O server passes it on: outside the configured raw range it is
+        /// the nearer end.</summary>
+        public double InRaw(double raw)
         {
             Ranges();
+            return _limited ? Math.Min(Math.Max(raw, Math.Min(_rz, _rf)), Math.Max(_rz, _rf)) : raw;
+        }
+
+        public double ToEng(double raw)
+        {
+            raw = InRaw(raw);
             if (_rf == _rz)
                 return _ez;
             return _ez + (raw - _rz) * (_ef - _ez) / (_rf - _rz);
@@ -434,16 +455,17 @@ namespace CicodeSim.World
             }
         }
 
-        /// <summary>The format a value is shown with: its own, else '####.#' for a variable tag
-        /// (doc: 1064774) and '####.##' for a local variable (doc: 1064776).</summary>
+        /// <summary>The format a value is shown with: its own, else none for a variable tag
+        /// (TagTypes.DefaultWord) and '####.##' for a local variable (doc: 1064776).</summary>
         public string DisplayFormat =>
             !CitectText.IsBlank(Format) ? Format
             : Kind == Local ? "####.##"
-            : TagTypes.DefaultFormat;
+            : "";
 
         private string FullName => Cluster.Length > 0 ? Cluster + "." + Name : Name;
 
-        /// <summary>The TagGetProperty property names (doc: 1192738), matched without case.</summary>
+        /// <summary>The TagGetProperty property names (doc: 1192738, and four it leaves out), matched
+        /// without case.</summary>
         private static readonly Dictionary<string, string> PropertyNames = new Dictionary<string, string>(
             StringComparer.OrdinalIgnoreCase
         )
@@ -452,6 +474,7 @@ namespace CicodeSim.World
             { "ArraySize", "ArraySize" },
             { "ClusterName", "ClusterName" },
             { "DataBitWidth", "DataBitWidth" },
+            { "Deadband", "Deadband" },
             { "Description", "Description" },
             { "EngUnitsHigh", "EngUnitsHigh" },
             { "EngUnitsLow", "EngUnitsLow" },
@@ -460,16 +483,38 @@ namespace CicodeSim.World
             { "FormatDecPlaces", "FormatDecPlaces" },
             { "FormatWidth", "FormatWidth" },
             { "FullName", "FullName" },
+            { "Historian", "Historian" },
             { "Item", "Item" },
+            { "LogicalUnit", "LogicalUnit" },
+            { "NetworkNumber", "NetworkNumber" },
             { "RangeHigh", "RangeHigh" },
             { "RangeLow", "RangeLow" },
+            { "RawType", "RawType" },
+            { "RecordNumber", "RecordNumber" },
             { "TagName", "TagName" },
             { "Type", "Type" },
+            { "UnitAddress", "UnitAddress" },
+            { "UnitType", "UnitType" },
             { "Units", "Units" },
         };
 
-        /// <summary>A TagGetProperty property, null for an unknown one.</summary>
-        public string? Property(string name)
+        /// <summary><paramref name="name"/> is a property name as the client's cache writes it (it
+        /// compares them with case).</summary>
+        public static bool IsPropertyName(string name) =>
+            PropertyNames.TryGetValue(name, out string? canon)
+                ? canon == name
+                : IsCustom(name) && name[0] == 'C';
+
+        private static bool IsCustom(string name) =>
+            name.StartsWith("Custom", StringComparison.OrdinalIgnoreCase)
+            && name.Length == 7
+            && name[6] >= '1'
+            && name[6] <= '8';
+
+        /// <summary>A TagGetProperty property the definition answers, null for another (the I/O
+        /// device's: Builtins.TagUnits). <paramref name="server"/>: the tag server's answer, not the
+        /// local configuration's.</summary>
+        public string? Property(string name, bool server = false)
         {
             var (w, d, _) = TagTypes.FormatInfo(DisplayFormat);
             var (rz, rf) = RawRange();
@@ -483,13 +528,15 @@ namespace CicodeSim.World
                 case "ClusterName":
                     return Cluster;
                 case "DataBitWidth":
-                    return BitWidth.ToString(CultureInfo.InvariantCulture);
+                    return Info(11, server);
+                case "Deadband":
+                    return server ? TagTypes.NumText(Deadband ?? 0, true) : null; // only the server has it
                 case "Description":
                     return Comment;
                 case "EngUnitsHigh":
-                    return TagTypes.NumText(ef);
+                    return TagTypes.NumText(ef, server);
                 case "EngUnitsLow":
-                    return TagTypes.NumText(ez);
+                    return TagTypes.NumText(ez, server);
                 case "Equipment":
                     return Equip;
                 case "Format":
@@ -500,12 +547,16 @@ namespace CicodeSim.World
                     return w.ToString(CultureInfo.InvariantCulture);
                 case "FullName":
                     return FullName;
+                case "Historian":
+                    return Info(24, server);
                 case "Item":
                     return Item;
                 case "RangeHigh":
-                    return TagTypes.NumText(rf);
+                    return TagTypes.NumText(rf, server);
                 case "RangeLow":
-                    return TagTypes.NumText(rz);
+                    return TagTypes.NumText(rz, server);
+                case "RawType":
+                    return Info(10);
                 case "TagName":
                     return Name;
                 case "Type":
@@ -513,12 +564,7 @@ namespace CicodeSim.World
                 case "Units":
                     return EngUnits;
             }
-            if (
-                name.StartsWith("Custom", StringComparison.OrdinalIgnoreCase)
-                && name.Length == 7
-                && name[6] >= '1'
-                && name[6] <= '8'
-            )
+            if (IsCustom(name))
             {
                 int i = name[6] - '1';
                 return i < Custom.Length ? Custom[i] : "";
@@ -526,10 +572,10 @@ namespace CicodeSim.World
             return null;
         }
 
-        /// <summary>TagInfo(Name, Type) (doc: 1192741) for the types the tables answer; null for
-        /// a type that needs the I/O device configuration (9, 12, 13, 19, 21, 24) or an unknown
-        /// one. A local variable answers '' for 12..15 (doc).</summary>
-        public string? Info(int kind)
+        /// <summary>TagInfo(Name, Type) (doc: 1192741) for the types the definition answers; null for
+        /// one of the I/O device (9, 12, 13, 21: Builtins.TagUnits) or an unknown one. A local
+        /// variable answers '' for 12..15 (doc). <paramref name="server"/> as <see cref="Property"/>'s.</summary>
+        public string? Info(int kind, bool server = false)
         {
             if (Kind == Local && kind >= 12 && kind <= 15)
                 return "";
@@ -543,13 +589,13 @@ namespace CicodeSim.World
                 case 1:
                     return EngUnits;
                 case 2:
-                    return TagTypes.NumText(rz);
+                    return TagTypes.NumText(rz, server);
                 case 3:
-                    return TagTypes.NumText(rf);
+                    return TagTypes.NumText(rf, server);
                 case 4:
-                    return TagTypes.NumText(ez);
+                    return TagTypes.NumText(ez, server);
                 case 5:
-                    return TagTypes.NumText(ef);
+                    return TagTypes.NumText(ef, server);
                 case 6:
                     return w.ToString(CultureInfo.InvariantCulture);
                 case 7:
@@ -559,11 +605,13 @@ namespace CicodeSim.World
                 case 10:
                     return Type.ToString(CultureInfo.InvariantCulture);
                 case 11:
-                    return BitWidth.ToString(CultureInfo.InvariantCulture);
+                    return (Type == Types.String && !server ? 2048 : BitWidth).ToString(
+                        CultureInfo.InvariantCulture
+                    );
                 case 14:
                     return (Dims.Length > 0 ? Size : 1).ToString(CultureInfo.InvariantCulture);
                 case 15:
-                    return Record.ToString(CultureInfo.InvariantCulture);
+                    return server ? null : Record.ToString(CultureInfo.InvariantCulture);
                 case 16:
                     return Comment;
                 case 17:
@@ -576,6 +624,13 @@ namespace CicodeSim.World
                     return Equip;
                 case 23:
                     return GeneralType.ToString(CultureInfo.InvariantCulture);
+                case 24:
+                    bool on = string.Equals(
+                        CitectText.Trim(Historian),
+                        "TRUE",
+                        StringComparison.OrdinalIgnoreCase
+                    );
+                    return server ? (on ? "1" : "0") : (on ? "TRUE" : "FALSE");
                 case 25:
                     return Item;
             }
@@ -620,7 +675,7 @@ namespace CicodeSim.World
             [Types.Bcd] = (0, 9999),
             [Types.LongBcd] = (0, 99999999),
             [Types.Byte] = (0, 255),
-            [Types.Real] = (-3.4e38, 3.4e38),
+            [Types.Real] = (-Float32Max, Float32Max),
         };
 
         /// <summary>A local variable's REAL is 8 bytes (doc: 1064776).</summary>
@@ -638,7 +693,7 @@ namespace CicodeSim.World
             [Types.LongBcd] = 32,
             [Types.Byte] = 8,
             [Types.Real] = 32,
-            [Types.String] = 2048,
+            [Types.String] = -1,
         };
 
         /// <summary>TagGetProperty 'Type' / TagInfo 23 general type (doc: 1192738); BCD: guess.</summary>
@@ -656,8 +711,9 @@ namespace CicodeSim.World
             [Types.ULong] = 7,
         };
 
-        /// <summary>doc: 1064774 (a tag with no format); locals ####.## 1064776.</summary>
-        public const string DefaultFormat = "####.#";
+        /// <summary>The format word of a tag with no format: 6 wide, 2 decimals, and the bit that
+        /// says it has none of its own.</summary>
+        public const int DefaultWord = 0x200206;
 
         /// <summary>The blanks of C isspace inside a regular expression character class.</summary>
         internal const string BlankClass = @" \t\n\x0B\f\r";
@@ -701,7 +757,7 @@ namespace CicodeSim.World
         {
             string f = CitectText.Trim(fmt ?? "");
             if (f.Length == 0)
-                f = DefaultFormat;
+                return (DefaultWord & 0xFF, (DefaultWord >> 8) & 0xFF, DefaultWord & ~0xFFFF);
             int flags = 0;
             string low = CitectText.Lower(f);
             if (low.Contains("eu"))
@@ -716,6 +772,8 @@ namespace CicodeSim.World
                 long dec = m.Groups[2].Success ? (long)(CitectText.ParseInt(m.Groups[2].Value) ?? 0) : 0;
                 return ((int)(whole + (dec != 0 ? dec + 1 : 0)), (int)dec, flags);
             }
+            if (f.Length > 0 && f[0] == '0')
+                return (0, 0, 0); // not a picture: the value as it is
             if (f.Length > 1 && f[1] == '0')
                 flags |= 1 << 16;
             if (f.IndexOf('-') >= 0)
@@ -727,6 +785,8 @@ namespace CicodeSim.World
             string body = NotBody.Replace(f, "");
             int width = body.Length;
             int dot = body.IndexOf('.');
+            if (dot < 0)
+                dot = CitectText.Lower(body).IndexOf('s'); // '#s##': the digits after the 's'
             int d = dot >= 0 ? body.Length - dot - 1 : 0;
             return (width, d, flags);
         }
@@ -738,15 +798,12 @@ namespace CicodeSim.World
             return (w & 0xFF) | ((d & 0xFF) << 8) | flags;
         }
 
-        /// <summary>A number as TagGetProperty prints it (guess: %g-like, no trailing zeros).</summary>
-        public static string NumText(double x)
-        {
-            if (double.IsInfinity(x))
-                return "";
-            if (!double.IsNaN(x) && Math.Floor(x) == x && Math.Abs(x) < 1e15)
-                return ((long)x).ToString(CultureInfo.InvariantCulture);
-            return FloatText.Shortest(x);
-        }
+        /// <summary>A number as TagInfo and TagGetProperty print it: the server %.15G, the local
+        /// configuration _gcvt's 10 digits without a '.' at the end. A STRING tag has no range: 0.</summary>
+        public static string NumText(double x, bool server) =>
+            double.IsInfinity(x) ? "0"
+            : server ? Vm.Conv.RealToStr(x)
+            : Crt.Gcvt(x, 10).TrimEnd('.');
 
         // ------------------------------------------------------------------ dims
         private static readonly Regex ArrayRx = new Regex(

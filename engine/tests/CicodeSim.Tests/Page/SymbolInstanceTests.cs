@@ -135,7 +135,7 @@ namespace CicodeSim.Tests.Page
                 );
                 Assert.NotNull(sim.Invoke(() => run.Object(props)!.Drawing?.Colour));
                 // the same DspSym again keeps the genie: its members' ANs and metadata
-                int nextAn = sim.Invoke(() => sim.World.Display.Get(0)!.Page!.NextDynamicAn);
+                int nextAn = sim.Invoke(() => sim.World.Display.Get(0)!.Page!.NewAnFrom);
                 Assert.Equal("0", Call(sim, "DspSym(" + an + ", \"sa_controls.treeviewitem_hd1080\", 1, 1)"));
                 Assert.Equal(
                     props,
@@ -145,7 +145,7 @@ namespace CicodeSim.Tests.Page
                     "3",
                     Call(sim, "DspGetMetadataFromNameRelative(" + an + ", \".Item.Properties\", \"Row\")")
                 );
-                Assert.Equal(nextAn, sim.Invoke(() => sim.World.Display.Get(0)!.Page!.NextDynamicAn));
+                Assert.Equal(nextAn, sim.Invoke(() => sim.World.Display.Get(0)!.Page!.NewAnFrom));
                 // DspAnMove moves the members too
                 Assert.Equal("0", Call(sim, "DspAnMove(" + an + ", 110, 230)"));
                 Assert.Equal(184, sim.Invoke(() => DisplayAnsAccess.Left(sim, props)));
@@ -178,7 +178,7 @@ namespace CicodeSim.Tests.Page
             {
                 var w = sim.World.Display.Get(0)!;
                 var o = w.Page!.Get(an)!;
-                return o.Extent.L + o.MovedX;
+                return o.Extent.L;
             }
         }
     }

@@ -338,7 +338,7 @@ namespace CicodeSim.Compiler.Codegen
                         {
                             TagOf(tix.Base, out TagRow? trw) != null && trw != null ? trw.ArraySize : 0,
                         };
-                IndexPrefix(tix, dims);
+                IndexPrefix(tix.Indices, dims);
                 _b = main;
             }
             var v = Emit(a.Value);
@@ -368,6 +368,8 @@ namespace CicodeSim.Compiler.Codegen
                 }
                 case Assoc asc:
                 {
+                    if (asc.Indices != null)
+                        IndexPrefix(asc.Indices, new List<long> { 0 });
                     _b.Add(Op.Store).Ref = AssocKey(asc);
                     return;
                 }
@@ -757,6 +759,10 @@ namespace CicodeSim.Compiler.Codegen
                         for (int k = ix.Indices.Count - 1; k >= 0; k--)
                             stack.Push(ix.Indices[k]);
                         break;
+                    case Assoc { Indices: { } indices }:
+                        for (int k = indices.Count - 1; k >= 0; k--)
+                            stack.Push(indices[k]);
+                        break;
                     case Call c:
                         if (c.Ref?.Func != null)
                             Callee(c.Ref.Func);
@@ -807,7 +813,7 @@ namespace CicodeSim.Compiler.Codegen
             {
                 Read(vr);
                 if (vr.Kind == "locvar")
-                    _lastRef = (object?)_tags.LocalVariable(vr.Name) ?? NoRow.It;
+                    _lastRef = _tags.LocalVariable(vr.Name);
                 return;
             }
             if (!(nm.Ref is TagRefName tr))
@@ -819,7 +825,7 @@ namespace CicodeSim.Compiler.Codegen
             int dot = tr.Name.LastIndexOf('.');
             string lastItem = dot > 0 ? Lexer.NameKey(tr.Name.Substring(dot + 1)) : "";
             if (!(lastItem == "q" || lastItem == "t" || lastItem == "vt" || lastItem == "qt"))
-                _lastRef = (object?)row ?? NoRow.It;
+                _lastRef = row;
             if (row != null)
                 _out.Events.Add(new GenEvent(row));
         }
@@ -1036,7 +1042,7 @@ namespace CicodeSim.Compiler.Codegen
             if (ix.Base.Ref is VarRef vr && (vr.Kind == "module" || vr.Kind == "global"))
             {
                 Read(vr);
-                IndexPrefix(ix, vr.Dims);
+                IndexPrefix(ix.Indices, vr.Dims);
                 _b.Add(Op.LoadCodeVar).Ref = vr;
                 return new Val(vr.Type);
             }
@@ -1044,7 +1050,7 @@ namespace CicodeSim.Compiler.Codegen
             var tk = TagOf(ix.Base, out TagRow? row);
             if (tk == null)
                 throw new CodegenException("index of " + ix.Base.Text, ix.Line);
-            IndexPrefix(ix, new List<long> { row != null ? row.ArraySize : 0 });
+            IndexPrefix(ix.Indices, new List<long> { row != null ? row.ArraySize : 0 });
             _b.Add(Op.Load).Ref = tk;
             bool defined = ix.Base.Ref is TagRefName tr ? tr.Defined : ix.Base.Ref is VarRef;
             return new Val(ix.Ty ?? INT)
@@ -1056,9 +1062,9 @@ namespace CicodeSim.Compiler.Codegen
         }
 
         /// <summary>The indexes left to right, then Index with the dimensions (E3).</summary>
-        private void IndexPrefix(Index ix, List<long> dims)
+        private void IndexPrefix(List<Expr> indices, List<long> dims)
         {
-            foreach (var i in ix.Indices)
+            foreach (var i in indices)
                 Emit(i);
             var d = new short[dims.Count];
             for (int k = 0; k < d.Length; k++)
@@ -1285,7 +1291,7 @@ namespace CicodeSim.Compiler.Codegen
             if (a is Index ix && ix.Base.Ref is VarRef ar && (ar.Kind == "module" || ar.Kind == "global"))
             {
                 Read(ar);
-                IndexPrefix(ix, ar.Dims);
+                IndexPrefix(ix.Indices, ar.Dims);
                 var i = _b.Add(Op.AddrCodeVar);
                 i.A = RawType(ar.Type);
                 i.Ref = ar;
@@ -1454,7 +1460,7 @@ namespace CicodeSim.Compiler.Codegen
 
         /// <summary>P4: the value, then the conversion of a tag value to its tag's format word
         /// (a lone tag, or a ':' format of one), an association's AssFmt + String; an expression
-        /// without a tag gets nothing.</summary>
+        /// without a tag, or whose tag is not defined, gets nothing.</summary>
         private void DisplayField(Expr e)
         {
             _lastRef = null;
@@ -1466,9 +1472,6 @@ namespace CicodeSim.Compiler.Codegen
             {
                 case TagRow row:
                     TagWord(row);
-                    break;
-                case NoRow _:
-                    TagWord(null);
                     break;
                 case AssocRef ar:
                     // an INT element (Status, OverrideMode, ControlMode): nothing; a TIMESTAMP /
@@ -1487,14 +1490,9 @@ namespace CicodeSim.Compiler.Codegen
             }
         }
 
-        /// <summary>The last tag (a TagRow, or NoRow for an undefined one) or association
-        /// (AssocRef) the parser read: a display field's conversion follows it (P4).</summary>
+        /// <summary>The last tag (a TagRow; an undefined one: null) or association (AssocRef) the
+        /// parser read: a display field's conversion follows it (P4).</summary>
         private object? _lastRef;
-
-        private sealed class NoRow
-        {
-            public static readonly NoRow It = new NoRow();
-        }
 
         private sealed class AssocRef
         {
@@ -1545,13 +1543,50 @@ namespace CicodeSim.Compiler.Codegen
                 type = t;
                 n = CitectText.Trim(n.Substring(sp + 1));
             }
-            string text = "?" + n + "?";
+            string text = n.IndexOf('?') >= 0 ? n : "?" + n + "?";
             // '.Element.Item' after the association go to TagElement / TagItem (corpus: Example
             // `?Tag?.Field.VT` = TagName '?Tag?', element 'Field', item 'VT'); any other suffix
             // (an equipment item `?__EquipmentRef?.PV`) stays in TagName
+            var (item, element, rest) = AssocSuffix(a.Suffix);
+            int elemType = ItemType(item, element);
+            return (
+                new TagKey("", text + rest, element, item, LoadPercentage()),
+                type,
+                text + a.Suffix,
+                item.Length + element.Length > 0 ? elemType : -2
+            );
+        }
+
+        /// <summary>The kind of field CompileUnit.CompileField checks.</summary>
+        internal static string FieldKind(PageFieldKind kind) =>
+            kind == PageFieldKind.Command ? "command"
+            : kind == PageFieldKind.Display ? "display"
+            : kind == PageFieldKind.Range ? "range"
+            : "expression";
+
+        /// <summary>The type of an association to the compiler: its item's or element's, its type
+        /// word's, else -1.</summary>
+        internal static int AssocType(Assoc a)
+        {
+            var (item, element, _) = AssocSuffix(a.Suffix);
+            int type = ItemType(item, element);
+            int sp = a.Name.IndexOf(' ');
+            if (
+                type >= 0
+                || sp <= 0
+                || !AssocTypes.TryGetValue(CitectText.Upper(a.Name.Substring(0, sp)), out int t)
+            )
+                return type;
+            return t == Types.String || t == Types.Real ? t
+                : t == Types.Tag ? -1
+                : INT;
+        }
+
+        /// <summary>'.Element.Item' at the end of what follows an association, and the rest.</summary>
+        private static (string item, string element, string rest) AssocSuffix(string rest)
+        {
             string item = "",
-                element = "",
-                rest = a.Suffix;
+                element = "";
             var parts = new List<string>(rest.Split('.'));
             if (rest.StartsWith(".", StringComparison.Ordinal) && parts.Count >= 2)
             {
@@ -1569,26 +1604,25 @@ namespace CicodeSim.Compiler.Codegen
                 }
                 rest = string.Join(".", parts);
             }
-            int elemType = -1;
+            return (item, element, rest);
+        }
+
+        /// <summary>The type a tag's item or element has whatever the tag is, else -1.</summary>
+        private static int ItemType(string item, string element)
+        {
             string ik = Lexer.NameKey(item),
                 ek = Lexer.NameKey(element);
-            if (ik == "vt" || ik == "qt" || ik == "t")
-                elemType = Types.Timestamp;
-            else if (ik == "q")
-                elemType = Types.Quality;
-            else if (ek == "status" || ek == "overridemode" || ek == "controlmode")
-                elemType = INT;
-            return (
-                new TagKey("", text + rest, element, item, LoadPercentage()),
-                type,
-                text + a.Suffix,
-                item.Length + element.Length > 0 ? elemType : -2
-            );
+            return ik == "vt" || ik == "qt" || ik == "t" ? Types.Timestamp
+                : ik == "q" ? Types.Quality
+                : ek == "status" || ek == "overridemode" || ek == "controlmode" ? INT
+                : -1;
         }
 
         private Val EmitAssoc(Assoc a)
         {
             var (key, type, text, elemType) = AssocParts(a);
+            if (a.Indices != null)
+                IndexPrefix(a.Indices, new List<long> { 0 });
             _b.Add(Op.Load).Ref = key;
             _lastRef = new AssocRef { Text = text, ElemType = elemType };
             if (elemType >= 0)

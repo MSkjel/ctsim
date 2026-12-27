@@ -19,7 +19,6 @@ namespace CicodeSim.Vm
         public Scheduler(CicodeVm vm)
         {
             Vm = vm;
-            vm.OtherWork = () => _queue.Count > 0;
             vm.Scheduler = this;
         }
 
@@ -182,6 +181,46 @@ namespace CicodeSim.Vm
                 TaskAdded?.Invoke(task);
             }
             return task;
+        }
+
+        /// <summary>A task that starts once its wait is over.</summary>
+        public void AddWaiting(CicodeTask t, Wait wait)
+        {
+            Add(t);
+            if (!_queue.Remove(t))
+                return;
+            t.Wait = wait;
+            t.State = wait.State;
+        }
+
+        /// <summary>The first turn of a task that was just added, now: inside the turn of the task that
+        /// started it. What it throws halts it, not its starter.</summary>
+        public void StartNow(CicodeTask t)
+        {
+            if (!_queue.Remove(t))
+                return;
+            var outer = LastStepped;
+            LastStepped = t;
+            try
+            {
+                Vm.RunSlice(t);
+            }
+            catch (Exception e)
+            {
+                t.State = TaskState.Halt;
+                t.HaltReason = "VM error: " + e.GetType().Name + ": " + e.Message;
+                t.Wait = null;
+            }
+            finally
+            {
+                LastStepped = outer;
+            }
+            if (AfterSlice(t))
+                return;
+            if (t.State == TaskState.Ready)
+                _queue.AddLast(t);
+            else if (t.Done)
+                Drop(t);
         }
 
         public CicodeTask Spawn(

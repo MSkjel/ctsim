@@ -130,7 +130,7 @@ namespace CicodeSim.Vm
         /// <summary>Foreground slice, ms, then error 285 (20..5000).</summary>
         public int TimeSlicePage = 500;
 
-        /// <summary>1 = never yield before the slice ends.</summary>
+        /// <summary>1 = a slice longer than the kernel's 100 ms runs to its end.</summary>
         public bool FullTimeSlice;
         public bool HaltOnError = true;
         public bool HaltOnInvalidTagData;

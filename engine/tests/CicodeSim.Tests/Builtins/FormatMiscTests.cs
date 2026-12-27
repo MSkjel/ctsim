@@ -150,8 +150,8 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(1, s.Result("hnd", h, "DESC").I);
             Assert.Equal(0, s.Result("setH", h, 0, "LONGNAME").I); // cut to the field's width 6
             Assert.Equal("LONGNA", S(s.Result("getH", h, 0)));
-            Assert.Equal(Codes.FieldNotFound, s.Result("setH", h, 5, "x").I);
-            Assert.Equal(Codes.FieldNotFound, s.Call("getH", h, 2).Task.Error);
+            Assert.Equal(Codes.BadHandle, s.Result("setH", h, 5, "x").I);
+            Assert.Equal(Codes.BadHandle, s.Call("getH", h, 2).Task.Error);
             Assert.Equal(0, s.Result("close", h).I);
             Assert.Equal(Codes.BadHandle, s.Result("close", h).I);
             Assert.Equal(Codes.BadHandle, s.Call("str", h).Task.Error);
@@ -188,7 +188,10 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("Motor Overload at Pump,1", S(s.Result("local")));
             Assert.Equal(Path.Combine(s.W.Unit.RootDir, "test.txt"), S(s.Result("path")));
             Assert.Equal("c:\\x.txt", S(s.Result("plain")));
-            Assert.Equal(32, s.Result("width").I);
+            Assert.Equal(
+                CicodeSim.World.Display.TextMeasure.Width(s.W.Display.Font(0), "abcd"),
+                s.Result("width").I
+            );
             Assert.Equal("0", S(s.Result("info")));
             Assert.Equal(0, s.Result("com").I);
             Assert.Equal("abc", S(s.Result("trunc"))); // 8 pixels a character

@@ -109,6 +109,8 @@ namespace CicodeSim.Page
         public LegacyRow? Legacy;
 
         // the run-time state
+        /// <summary>A scan has worked out whether it shows.</summary>
+        public bool Updated;
         public bool OwnShown = true,
             OwnDisabled,
             AreaOk = true,

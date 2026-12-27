@@ -163,12 +163,12 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("AVEVA", Call(s, "ProductInfo", 1).S);
             Assert.Equal("8", Call(s, "ProductInfo", 2).S);
             Assert.Equal("50", Call(s, "ProductInfo", 3).S);
-            Assert.Equal("8.50.0.368", Call(s, "ProductInfo", 4).S);
+            Assert.Equal("8.50", Call(s, "ProductInfo", 4).S);
             Assert.Equal("", Call(s, "ProductInfo", 5).S);
             Assert.Equal("8", Call(s, "Version", 0).S);
             Assert.Equal("50", Call(s, "Version", 1).S);
             Assert.Equal("0", Call(s, "Version", 2).S);
-            Assert.Equal("8.50.0.368", Call(s, "Version", 3).S);
+            Assert.Equal("8.50", Call(s, "Version", 3).S);
             Assert.Equal("", Call(s, "Version", 4).S);
         }
 

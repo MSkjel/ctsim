@@ -593,6 +593,8 @@ namespace CicodeSim.Page
                 // 7. objects
                 foreach (var o in _order)
                     Update(o);
+                if (Scans == 1)
+                    Builtins.DisplayAns.SettleGroups(a.Display, Window);
                 // 8. Cicode objects (PGADV): CMD as a foreground expression, AN = its AN
                 foreach (var co in CicodeObjects)
                     if (co.Cmd != null)
@@ -655,6 +657,19 @@ namespace CicodeSim.Page
             return false;
         }
 
+        /// <summary>The page's code names the tag.</summary>
+        internal bool Reads(World.TagDef d)
+        {
+            var tags = Animator.Tags;
+            foreach (var r in Compiled.Program.TagRefs.Values)
+            {
+                TagRef? t = r.Tag.IndexOf('?') >= 0 ? tags.Resolve(r, Window.Number).Item1 : r;
+                if (t != null && tags.Db.ResolveRef(t).Tag == d)
+                    return true;
+            }
+            return false;
+        }
+
         // ------------------------------------------------------------------ one object
         /// <summary>The per-object update.</summary>
         private void Update(AnimObject o)
@@ -679,7 +694,13 @@ namespace CicodeSim.Page
             o.EffStyle = groupDis ? p!.EffStyle : o.GreyStyle;
             o.EffDisMode = groupDis ? p!.EffDisMode : o.DisMode;
             o.Disabled = o.OwnDisabled || groupDis || (o.EffDisMode == 1 && (!o.AreaOk || !o.PrivOk));
-            bool shown = o.OwnShown && parentShown;
+            // DspShow shows or hides it until its own condition decides again
+            var ao = Page.Get(o.An);
+            bool? asked = ao?.ShownByCicode;
+            bool shown =
+                (asked != null && o.Vis == null ? asked.Value : o.OwnShown)
+                && parentShown
+                && (ao == null || !GroupHidden(ao));
             if (shown)
             {
                 bool ok = true;
@@ -687,15 +708,18 @@ namespace CicodeSim.Page
                     ok = !o.Disabled;
                 shown = o.EffDisMode == 1 ? ok : ok && o.AreaOk;
             }
-            // DspShow(AN, 0) hides the object
-            if (shown && Page.Get(o.An)?.ShownByCicode == false)
-                shown = false;
+            if (ao != null && !shown && o.Updated && (o.Shown || asked == true))
+                Builtins.DisplayAns.Hold(Animator.Display, Window, ao);
+            // (what still hides it, its area or a group, has the last word)
+            if (ao != null && (o.Vis != null || asked == true && !shown))
+                ao.ShownByCicode = null;
+            o.Updated = true;
             o.Shown = shown;
             var s = o.State;
             s.Shown = shown;
             s.Disabled = o.Disabled;
             s.DisableStyle = o.Disabled ? (o.EffStyle >= 1 && o.EffStyle <= 5 ? o.EffStyle : 1) : 5;
-            if (Animator.Display.Object(Window.Number, o.An) is AnObject ao)
+            if (ao != null)
                 ao.Hidden = !shown;
             // 3. only a shown object evaluates the rest
             if (shown)
@@ -712,6 +736,18 @@ namespace CicodeSim.Page
             if (!o.HasText && shown)
                 s.Indication = Indication.Name(o.Flags, Window.IgnoreValueQuality);
             UpdateTip(o);
+        }
+
+        /// <summary>A group the compiled page has no row for, hidden by DspShow.</summary>
+        private bool GroupHidden(AnObject o)
+        {
+            if (Page.Touched.Count == 0 || Builtins.DisplayAns.Loose(o))
+                return false;
+            int depth = 0;
+            for (var g = Page.Get(o.Parent); g != null && depth++ < 64; g = Page.Get(g.Parent))
+                if (g.ShownByCicode == false && Object(g.An) == null)
+                    return true;
+            return false;
         }
 
         private void UpdateVertices(AnimObject o)
@@ -793,6 +829,14 @@ namespace CicodeSim.Page
                 else if (o.Mvy != null)
                     dy = Formulas.MoveY(Real(o.Mvy, o, "movement").D, o.MvyMin, o.MvyMax);
                 s.Move = new[] { dx * magX, dy * magY };
+                // the movement places the object again: DspAnMove's offset lasts to the next scan
+                if (Page.Get(o.An) is AnObject ao)
+                {
+                    if (mx)
+                        ao.MovedX = 0;
+                    if (my)
+                        ao.MovedY = 0;
+                }
             }
             // Rotate / Slider Rotate
             if (o.Rot != null || o.SliderRot)
@@ -1415,6 +1459,15 @@ namespace CicodeSim.Page
             State.FlashOn = flashOn;
             var changed = new List<ObjectState>();
             EchoAndPrompt(changed);
+            foreach (int an in Page.Touched)
+                if (Page.Get(an) is AnObject ao && !ao.Dynamic && !Builtins.DisplayAns.Loose(ao))
+                {
+                    var s = StateFor(an);
+                    s.MovedX = ao.MovedX;
+                    s.MovedY = ao.MovedY;
+                    if (Object(an) == null)
+                        s.Shown = ao.ShownByCicode != false;
+                }
             foreach (var o in Objects)
             {
                 var s = o.State;

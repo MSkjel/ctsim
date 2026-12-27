@@ -169,7 +169,7 @@ namespace CicodeSim.Tests.Host
                 Assert.Equal("Active", e["fields"]["STATE"].Str);
                 var get = c.Ok(
                     "ctsim/call",
-                    Args(("expr", "EquipGetProperty(\"Company.TopMilk.Mixing\", \"State\", 1, \"\")"))
+                    Args(("expr", "EquipGetProperty(\"Company.TopMilk.Mixing\", \"State\", 0, \"\")"))
                 );
                 Assert.Equal("Active", get["result"].Str);
                 var noEq = c.Request(
@@ -187,7 +187,7 @@ namespace CicodeSim.Tests.Host
                 Assert.Equal(274, noField["body"]["error"].Long);
                 get = c.Ok(
                     "ctsim/call",
-                    Args(("expr", "EquipGetProperty(\"Company.TopMilk.Mixing\", \"State\", 1, \"\")"))
+                    Args(("expr", "EquipGetProperty(\"Company.TopMilk.Mixing\", \"State\", 0, \"\")"))
                 );
                 Assert.Equal("Active", get["result"].Str);
                 c.Ok("ctsim/shutdown");

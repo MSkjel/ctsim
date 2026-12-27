@@ -421,12 +421,13 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(2, Call(s, "ClusterStatus", "Cluster1", 1).I);
             Assert.Equal(-1, Call(s, "ClusterStatus", "Cluster1", 4).I); // no report server there
             Assert.Equal(2, Call(s, "ClusterStatus", "Cluster2", 4).I);
-            Assert.Equal(-2, Call(s, "ClusterStatus", "Nope", 1).I);
-            var r = Call(s, "ClusterStatus", "Cluster1", 3);
+            var r = Call(s, "ClusterStatus", "Nope", 3); // the cluster first, then the type
+            Assert.Equal((-2L, Codes.ClusterNotFound), (r.I, r.Error));
+            r = Call(s, "ClusterStatus", "Cluster1", 3);
             Assert.Equal(Codes.InvalidArg, r.Error);
             Assert.Equal(1 | 2 | 8, Call(s, "ClusterServerTypes", "Cluster1").I);
             Assert.Equal(1, Call(s, "ClusterIsActive", "Cluster2").I);
-            Assert.Equal(Codes.InvalidArg, Call(s, "ClusterIsActive", "Nope").Error);
+            Assert.Equal(Codes.ClusterNotFound, Call(s, "ClusterIsActive", "Nope").Error);
             Assert.Equal(
                 "IOServer.Cluster1.IOServer1,Alarm.Cluster1.AlarmServer1,Trend.Cluster1.TrendServer1,Report.Cluster2.ReportServer1,Client",
                 Call(s, "ServiceGetList").S
@@ -434,6 +435,8 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("1", Call(s, "ServerInfo", "Alarm", 0).S);
             Assert.Equal("0", Call(s, "ServerInfo", "Report", 2).S);
             Assert.Equal(Codes.InvalidArg, Call(s, "ServerInfo", "Bogus", 0).Error);
+            Assert.Equal(Codes.InvalidArg, Call(s, "ServerInfo", "Alarm", 5).Error);
+            Assert.Equal(Codes.NotInVersion, Call(s, "ServerInfo", "Server", 0).Error);
             r = Call(s, "ServerInfoEx", "Server", 0, "Trend");
             Assert.True(r.Blocked);
             Assert.Equal("TrendServer1", r.S);
@@ -453,7 +456,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, Call(s, "ServerBrowseNext", hs).I);
             Assert.Equal("Cluster2", Call(s, "ServerBrowseGetField", hs, "CLUSTER").S);
             Assert.Equal(0, Call(s, "ServerBrowseClose", hs).I);
-            Assert.Equal(Codes.InvalidArg, Call(s, "ServerBrowseOpen", "BOGUS=1", "", "").Error);
+            Assert.Equal(Codes.BrowseFieldNotFound, Call(s, "ServerBrowseOpen", "BOGUS=1", "", "").Error);
         }
 
         [Fact]

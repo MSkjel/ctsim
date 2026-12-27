@@ -801,6 +801,7 @@ namespace CicodeSim.Page
                 if (drawing == null && _cicodeOpens > 0 && WantDrawing != null && WantDrawing(w.Number, inst))
                 {
                     run.PendingStart = Start;
+                    Vm.Await = () => run.PendingStart == null || run.Closed;
                     return 0;
                 }
                 Start();

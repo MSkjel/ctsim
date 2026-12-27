@@ -837,9 +837,11 @@ namespace CicodeSim.World
                             wq = null;
                     }
                     Value got = w.Tags.Get(name);
-                    bool found = w.Tags.Resolve(name).Found;
+                    var at = w.Tags.Resolve(name);
+                    bool found = at.Found;
                     JsonValue gotJ = JsonValue.From(WorldValues.Payload(got));
-                    bool ok = found && (want.IsNull || Matches(gotJ, want, tol));
+                    bool ok =
+                        found && (want.IsNull || Matches(gotJ, want, tol) || Reads(at, gotJ, want, tol));
                     if (wq != null)
                         ok = ok && QualityMatches(got.Q, wq);
                     Record(
@@ -991,6 +993,12 @@ namespace CicodeSim.World
             }
             return Quality.Parse(want) == q;
         }
+
+        /// <summary>The number <paramref name="want"/> as the tag would hold it.</summary>
+        private bool Reads(Resolved at, JsonValue got, JsonValue want, double tol) =>
+            at.Tag != null
+            && (want.Kind == JsonKind.Int || want.Kind == JsonKind.Float)
+            && Matches(got, JsonValue.Of(_world.Tags.AsStored(at.Tag, want.ToNumber())), tol);
 
         internal static bool Matches(JsonValue got, JsonValue want, double tol)
         {

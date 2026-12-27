@@ -28,8 +28,6 @@ namespace CicodeSim.Compiler.Syntax
         /// <summary>A compiler intrinsic ($n) from a label.</summary>
         public const int Intr = 0x10007;
 
-        /// <summary>'%name%' (page mode only).</summary>
-        public const int Genie = 0x10008;
         public const int Eof = 0x10009;
 
         /// <summary>A token the lexer rejected (a failed label call E2057, a number past 32 bits
@@ -178,8 +176,6 @@ namespace CicodeSim.Compiler.Syntax
                     return "sg";
                 case Intr:
                     return "intr";
-                case Genie:
-                    return "genie";
                 case Eof:
                     return "eof";
                 case Bad:

@@ -109,6 +109,7 @@ namespace CicodeSim.Page
                 Bounds = RectOf(o.Get("bounds")),
                 HasKeyCommand = Bool(o.Get("hasKey")),
                 HasTouch = Bool(o.Get("hasTouch")),
+                Background = o.Get("flags") is JsonValue flags && ((int)Num(flags) & 0x10) == 0,
             };
             var ch = o.Get("children");
             if (ch != null && ch.Kind == JsonKind.Array)

@@ -332,9 +332,11 @@ namespace CicodeSim.Host
                     var buttons = JsonValue.NewArray();
                     foreach (var fd in d.Fields)
                     {
+                        bool button = fd.Kind == "ok" || fd.Kind == "cancel" || fd.Kind == "button";
                         var f = JsonValue.NewObject();
                         f.Set("index", JsonValue.Of(fd.Index));
-                        f.Set("label", L(fd.Label));
+                        // a button centres its text: the blanks of '@(OK,20,C)' only widen it
+                        f.Set("label", button ? L(fd.Label).Trim() : L(fd.Label));
                         f.Set("value", fd.Text);
                         f.Set("kind", fd.Kind);
                         f.Set("width", JsonValue.Of(fd.Width));
@@ -351,8 +353,8 @@ namespace CicodeSim.Host
                             f.Set("items", it);
                         }
                         fields.Add(f);
-                        if (fd.Kind == "ok" || fd.Kind == "cancel" || fd.Kind == "button")
-                            buttons.Add(JsonValue.Of(L(fd.Label)));
+                        if (button)
+                            buttons.Add(f["label"]);
                     }
                     o.Set("fields", fields);
                     o.Set("buttons", buttons);

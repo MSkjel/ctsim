@@ -37,8 +37,8 @@ namespace CicodeSim.Builtins
 
         private static (BrowseSession s, SumSession x)? Find(SimHost h, in Value v)
         {
-            var s = h.Browses.Get(A.I(v));
-            if (s == null || s.Kind != Kind || !Sums.TryGetValue(s, out var x))
+            var s = h.Browses.Get(A.I(v), Kind);
+            if (s == null || !Sums.TryGetValue(s, out var x))
                 return null;
             return (s, x);
         }
@@ -274,7 +274,7 @@ namespace CicodeSim.Builtins
             var f = Find(h, a.Get(0));
             if (f == null)
                 return W.I(BadSession);
-            h.Browses.Free(A.I(a.Get(0)));
+            h.Browses.Free(A.I(a.Get(0)), Kind);
             Sums.Remove(f.Value.s);
             return W.I(0);
         }

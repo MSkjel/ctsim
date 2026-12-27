@@ -70,7 +70,10 @@ namespace CicodeSim.World.Display
         {
             foreach (var t in _tasks)
                 if (!t.Done)
+                {
+                    t.Closed = true;
                     t.Vm.Halt(t, reason);
+                }
             _tasks.Clear();
         }
     }
@@ -199,6 +202,9 @@ namespace CicodeSim.World.Display
 
         /// <summary>WinNewAt mode &amp; 0x7fffffff.</summary>
         public int Mode;
+
+        /// <summary>A pane of the workspace: it has no title.</summary>
+        public bool Docked => (Mode & 0x80000) != 0;
         public int X,
             Y,
             W,
@@ -208,25 +214,21 @@ namespace CicodeSim.World.Display
         /// <summary>WinSetName's name, "" when none.</summary>
         public string Name = "";
 
-        /// <summary>PageSetInt / PageGetInt, names without case.</summary>
-        public Dictionary<string, long> IntVars = new Dictionary<string, long>(
-            StringComparer.OrdinalIgnoreCase
-        );
+        /// <summary>PageSetInt / PageGetInt, names with case.</summary>
+        public Dictionary<string, long> IntVars = new Dictionary<string, long>(StringComparer.Ordinal);
 
         /// <summary>PageSetStr / PageGetStr.</summary>
-        public Dictionary<string, string> StrVars = new Dictionary<string, string>(
-            StringComparer.OrdinalIgnoreCase
-        );
+        public Dictionary<string, string> StrVars = new Dictionary<string, string>(StringComparer.Ordinal);
 
         /// <summary>The page variables the window's code used since its page showed, first
         /// use first (a simulator view: the runtime keeps no such list). Str = PageGetStr /
         /// PageSetStr, else PageGetInt / PageSetInt.</summary>
         public readonly List<(string Name, bool Str)> VarNames = new List<(string, bool)>();
-        private readonly HashSet<string> _varSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _varSeen = new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>Page variables the simulator's user locked ('i:' / 's:' + name): PageSetInt /
         /// PageSetStr leave them as they are (a simulator-only feature; cleared with the page).</summary>
-        public readonly HashSet<string> LockedVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> LockedVars = new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>The last page state serial of a page shown in this window (PageRun): the
         /// next page shown here goes on from it, so the serials of a window only grow (a
@@ -453,7 +455,11 @@ namespace CicodeSim.World.Display
         public const string WindowKey = "display.window";
         public const string AnKey = "display.an";
 
-        /// <summary>The task's window, else <paramref name="dflt"/> (the headless default: 0).</summary>
+        /// <summary>The window of a background task that chose none and that no page started: the
+        /// current one at its first look.</summary>
+        public const string HomeKey = "display.home";
+
+        /// <summary>The task's window, else <paramref name="dflt"/>.</summary>
         public static int Window(CicodeTask t, int dflt = 0) =>
             t.Data.TryGetValue(WindowKey, out var v) && v is int w ? w : dflt;
 
@@ -481,6 +487,9 @@ namespace CicodeSim.World.Display
         );
         public int Focus;
 
+        /// <summary>The window the left button was pressed in last, -1 none.</summary>
+        public int Clicked = -1;
+
         /// <summary>The global flash phase, 0 / 1 (PageInfo 18 = phase + 1).</summary>
         public int FlashPhase;
 
@@ -489,8 +498,22 @@ namespace CicodeSim.World.Display
         public PageCatalogue? Catalogue;
         public IDisplayHost? Host;
 
-        /// <summary>The window a task without one runs in (the headless default 0).</summary>
-        public int DefaultWindow;
+        private int _current;
+
+        /// <summary>The window a background task chose last: a task without a window of its own, or
+        /// whose window is closed, runs in it. The lowest open one when it is closed too.</summary>
+        public int Current
+        {
+            get
+            {
+                if (OpenWindow(_current) == null)
+                    foreach (var w in Windows)
+                        if (w.Open)
+                            return w.Number;
+                return _current;
+            }
+            set => _current = value;
+        }
 
         /// <summary>The page animator that shows pages in the windows (CicodeSim.Page.Animator),
         /// null without one (the headless default: no page ever shows).</summary>
@@ -521,6 +544,9 @@ namespace CicodeSim.World.Display
             Windows[0].Open = true;
             if (world != null)
             {
+                string start = world.Param("Page", "StartupWinName") ?? "StartupWin";
+                if (start.Length > 0)
+                    WindowNames[Windows[0].Name = start] = 0;
                 string dir = world.Unit.RootDir;
                 Catalogue = new PageCatalogue(dir);
             }
@@ -536,7 +562,18 @@ namespace CicodeSim.World.Display
             return w != null && w.Open ? w : null;
         }
 
-        public int WindowOf(CicodeTask t) => TaskContext.Window(t, DefaultWindow);
+        public int WindowOf(CicodeTask t)
+        {
+            int n = TaskContext.Window(t, -1);
+            if (n < 0 && t.Data.TryGetValue(TaskContext.HomeKey, out var home))
+                n = (int)home!;
+            if (OpenWindow(n) != null)
+                return n;
+            n = Current;
+            if (!t.Foreground)
+                t.Data[TaskContext.HomeKey] = n;
+            return n;
+        }
 
         /// <summary>The page object an AN names in a window (-2 = the task's AN), null when none.</summary>
         public AnObject? Object(int window, int an) => OpenWindow(window)?.Page?.Get(an);

@@ -39,8 +39,8 @@ namespace CicodeSim.World.Display
             if (!ellipsis)
                 return text.Substring(0, Longest(font, text, "", pixels));
             int n = Longest(font, text, "...", pixels);
-            if (n == 0 && Width(font, "...") > pixels)
-                return "";
+            if (n == 0)
+                return "...".Substring(0, Longest(font, "...", "", pixels));
             return text.Substring(0, n) + "...";
         }
 
@@ -93,7 +93,11 @@ namespace CicodeSim.World.Display
         )
         {
             if (string.IsNullOrEmpty(text))
-                return new Rect(x, y, x, y);
+            {
+                // no width and no height, where the text would start
+                int top = Box(face, height, bold, italic, underline, strikeout, " ", 0, x, y).T;
+                return new Rect(x, top, x, top);
+            }
             int cx,
                 cy,
                 asc;

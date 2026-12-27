@@ -104,6 +104,9 @@ namespace CicodeSim.Vm
         public int HaltCode;
         public string HaltReason = "";
 
+        /// <summary>It ended with its page or its window: no error.</summary>
+        public bool Closed;
+
         /// <summary>A debugger asks the task to stop at a Line.</summary>
         public bool Pause;
 

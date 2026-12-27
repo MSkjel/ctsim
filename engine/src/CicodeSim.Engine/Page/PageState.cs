@@ -413,6 +413,10 @@ namespace CicodeSim.Page
         /// <summary>1 gray sunk, 2 gray part, 3 gray all, 4 hide, 5 unchanged (Include LABELS.DBF).</summary>
         public int DisableStyle = 5;
         public double[]? Move;
+
+        /// <summary>DspAnMove's offset, on top of the movement.</summary>
+        public int MovedX,
+            MovedY;
         public double? Rotate;
         public double[]? RotateOrigin;
         public double[]? Scale;
@@ -485,6 +489,8 @@ namespace CicodeSim.Page
         public bool SameAs(ObjectState o)
         {
             if (An != o.An || Shown != o.Shown || Disabled != o.Disabled || DisableStyle != o.DisableStyle)
+                return false;
+            if (MovedX != o.MovedX || MovedY != o.MovedY)
                 return false;
             if (!Same(Move, o.Move) || !Same(Rotate, o.Rotate) || !Same(RotateOrigin, o.RotateOrigin))
                 return false;
@@ -566,7 +572,12 @@ namespace CicodeSim.Page
             o.AddField("shown", JsonValue.Of(Shown));
             o.AddField("disabled", JsonValue.Of(Disabled));
             o.AddField("disable_style", JsonValue.Of(DisableStyle));
-            o.AddField("move", Pair(Move));
+            o.AddField(
+                "move",
+                MovedX == 0 && MovedY == 0
+                    ? Pair(Move)
+                    : Pair(new[] { (Move?[0] ?? 0.0) + MovedX, (Move?[1] ?? 0.0) + MovedY })
+            );
             o.AddField("rotate", Num(Rotate));
             o.AddField("rotate_origin", Pair(RotateOrigin));
             o.AddField("scale", Pair(Scale));

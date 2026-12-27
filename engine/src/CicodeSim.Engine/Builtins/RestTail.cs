@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using CicodeSim.Compiled;
 using CicodeSim.Project;
 using CicodeSim.Values;
@@ -492,6 +493,8 @@ namespace CicodeSim.Builtins
                 return W.I(Codes.FgBlock);
             }
             int code = db.SetOverrideQuality(tag, quality, "cicode", cluster);
+            if (code == Codes.TagNotFound)
+                return W.I(sync ? code : 0); // as TagWrite
             if (code != 0)
             {
                 W.Raise(t, code);
@@ -503,7 +506,7 @@ namespace CicodeSim.Builtins
         }
 
         private const string OverrideErrors =
-            "557 a name of 255+ characters (raised and returned); 424 no such tag, 274 a local variable or an alarm property (raised and returned); 282 bSynch in foreground code (raised and returned)";
+            "557 a name of 255+ characters (raised and returned); 424 no such tag, with bSynch only (returned, not raised); 274 a local variable or an alarm property (raised and returned); 282 bSynch in foreground code (raised and returned)";
 
         [Builtin(
             "TagSetOverrideQuality",
@@ -587,7 +590,7 @@ namespace CicodeSim.Builtins
             "VariableToStr",
             Doc = "",
             Errors = "274 with bFormat, a TIMESTAMP the date conversion cannot take (raised, '')",
-            Notes = "Undocumented. The value (a VARIANT read through) as text, 255 characters at most: with bFormat non-zero a TIMESTAMP is 'yyyy-MM-dd HH:mm:ss.fff' in local time and a QUALITY its quality text; otherwise, and for other types, the value's STRING conversion. A null value gives ''."
+            Notes = "Undocumented. The value (a VARIANT read through) as text, 255 characters at most: a TIMESTAMP is the host locale's short date and time, with bFormat non-zero 'yyyy-MM-dd HH:mm:ss.fff' (local time both); a QUALITY its text as QualityToStr's, with bFormat the raw quality after it; other types the value's STRING conversion. A null value gives ''."
         )]
         private static Value VariableToStr(SimHost h, CicodeTask t, ArgList a)
         {
@@ -604,12 +607,26 @@ namespace CicodeSim.Builtins
                 }
                 return W.S(A.Cap(Time.FormatTs(h, u, false, "yyyy-MM-dd HH:mm:ss.fff", h.Locale.DotNet())));
             }
-            if (fmt && v.T == Types.Quality)
-                return W.S(A.Cap(Conv.QualityToStr(unchecked((ulong)v.I))));
+            if (v.T == Types.Timestamp)
+                return W.S(
+                    Time.DateOfFt(unchecked((ulong)v.I), out DateTime g)
+                        ? A.Cap(Time.FormatTs(h, g, false, "g", h.Locale.DotNet()))
+                        : ""
+                );
+            if (v.T == Types.Quality)
+                return W.S(A.Cap(QualityText(t, unchecked((ulong)v.I), fmt)));
             return W.S(A.Cap(VmResultText(v)));
         }
 
         private static string VmResultText(in Value v) => Conv.ToStr(v, NoErr.Instance).S ?? "";
+
+        /// <summary>'Good', 'Bad [Override] - Last Known Value'; with bFormat the raw quality in
+        /// the place of the marks: 'Uncertain - Sensor Not Accurate [0x0000000000000152]'.</summary>
+        private static string QualityText(CicodeTask t, ulong q, bool raw)
+        {
+            string s = Misc.QualityText(t, q, !raw);
+            return raw ? s + " [0x" + q.ToString("x16", CultureInfo.InvariantCulture) + "]" : s;
+        }
 
         // ------------------------------------------------------------------ RDB
         [Builtin(

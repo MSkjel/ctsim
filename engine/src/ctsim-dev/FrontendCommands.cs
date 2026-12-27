@@ -34,7 +34,7 @@ namespace CicodeSim.Host
             + "funcsym [UserDir | project dir] [project ...]\n"
             + "units [UserDir] [--no-tags]\n"
             + "speed [UserDir]\n"
-            + "fields [UserDir | project dir] [project ...]\n"
+            + "fields [UserDir | project dir] [project ...] [--all]\n"
             + "probes [cases dir] [--list] [--json out.json] [filter ...]";
 
         internal static int Dispatch(string[] args)
@@ -541,31 +541,28 @@ namespace CicodeSim.Host
                 "expression",
                 new[]
                 {
-                    "SZX",
-                    "SZY",
-                    "ROT",
-                    "MVX",
-                    "MVY",
                     "VISIBLE",
                     "COL_A",
                     "COL_B",
                     "COL_C",
                     "COL_D",
                     "COL_E",
+                    "COL_ARR",
                     "TXT_A",
                     "TXT_B",
                     "TXT_C",
                     "TXT_D",
                     "TXT_E",
-                    "TXT_STR",
-                    "FIL",
+                    "SET_ARR",
                     "DISABLED",
                 }
             ),
+            ("pgdynobj.dbf", "range", new[] { "SZX", "SZY", "ROT", "MVX", "MVY", "COL_EXP", "FIL" }),
+            ("pgdynobj.dbf", "display", new[] { "TXT_STR" }),
             ("pgadv.dbf", "command", new[] { "CMD" }),
             ("pgbutton.dbf", "command", new[] { "CMD" }),
             ("pgkey.dbf", "command", new[] { "CMD" }),
-            ("pgtouch.dbf", "command", new[] { "CMD", "DOWN_CMD", "UP_CMD", "REPEAT_CMD" }),
+            ("pgtouch.dbf", "command", new[] { "CMD", "DOWN_CMD", "DBLCLK_CMD", "UP_CMD", "REPEAT_CMD" }),
         };
 
         /// <summary>(record number from 1, deleted, {FIELD: value}) of every row, deleted ones too
@@ -631,6 +628,7 @@ namespace CicodeSim.Host
         /// field) the same codes in the same order.</summary>
         private static int Fields(List<string> args, TextWriter o)
         {
+            bool all = Flag(args, "--all");
             var (user, names) = UserAndProjects(args);
             if (names.Count == 0)
                 names = new List<string> { "Example" };
@@ -766,7 +764,7 @@ namespace CicodeSim.Host
                         + $"errlog page messages {recMsgs} on {recordedOrder.Count} fields ({unseen} not found in the tables), "
                         + $"ours {ot}; {F1(sw.Elapsed.TotalSeconds)} s"
                 );
-                for (int i = 0; i < Math.Min(8, diff.Count); i++)
+                for (int i = 0; i < (all ? diff.Count : Math.Min(8, diff.Count)); i++)
                 {
                     var x = diff[i];
                     string txt = x.text.Length > 90 ? x.text.Substring(0, 90) : x.text;

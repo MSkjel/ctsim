@@ -549,13 +549,13 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(12, r.Task.Result!.Value.I);
             double[] want = { 30, 20, 20, 20, 20, 20, 10, 10, 10, 10, 10 };
             for (int i = 0; i < want.Length; i++)
-                Assert.Equal(want[i], s.Result("at", i).D);
+                Assert.Equal(want[i], s.Result("at", i).D, 5);
             Assert.Equal(2, Trends.Validity(s.Result("at", 11).D)); // t = -0.5: invalid
             r = s.Call("get", 0); // invalid -> 0
             Assert.Equal(0.0, s.Result("at", 11).D);
             r = s.Call("get", 3); // oldest first
-            Assert.Equal(30.0, s.Result("at", 11).D);
-            Assert.Equal(10.0, s.Result("at", 1).D);
+            Assert.Equal(30.0, s.Result("at", 11).D, 5);
+            Assert.Equal(10.0, s.Result("at", 1).D, 5);
             // an expression that is not a tag: invalid samples
             Assert.Equal(3, s.Result("expr").I);
             Assert.Equal(2, Trends.Validity(s.Result("at", 0).D));

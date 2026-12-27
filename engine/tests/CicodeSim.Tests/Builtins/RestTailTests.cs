@@ -321,8 +321,9 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, Call(s, "TagSetOverrideGood", "Plant.Tank1.Run", 0, "").I); // Equipment.Item
             Assert.Equal(0xC0UL, s.W.Tags.Get("Pump1_Run", "override").Q & 0xC0);
             r = Call(s, "TagSetOverrideGood", "NoSuchTag", 0, "");
-            Assert.Equal(424, r.I);
-            Assert.Equal(424, r.Error);
+            Assert.Equal((0L, 0), (r.I, r.Error)); // not waited for: nothing is known
+            r = Call(s, "TagSetOverrideGood", "NoSuchTag", 1, "");
+            Assert.Equal((424L, 0), (r.I, r.Error));
             Assert.Equal(282, CallFg(s, "TagSetOverrideGood", "Pump1_Run", 1, "").I);
             // VariableToStr
             Assert.Equal("12", Call(s, "VariableToStr", 12, 0).S);

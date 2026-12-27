@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using CicodeSim.Project;
 using CicodeSim.Values;
 using CicodeSim.Vm;
 using CicodeSim.World;
@@ -11,7 +12,8 @@ namespace CicodeSim.Builtins
 {
     /// <summary>A browse session (TagBrowse*, EquipBrowse*, EquipRefBrowse*, EquipStateBrowse*):
     /// the matching records in order (indexes into the source the getter reads, so a browse of
-    /// a million tags holds an int a record) and a cursor (before the first record until First).</summary>
+    /// a million tags holds an int a record) and a cursor (before the first record until First or
+    /// Next).</summary>
     internal sealed class BrowseSession
     {
         public string Kind = "";
@@ -24,6 +26,42 @@ namespace CicodeSim.Builtins
         public HashSet<string>? Fields;
         public int Cursor = -1;
         public int Count => Order.Length;
+
+        /// <summary>What every call on the session answers with: the open itself failed.</summary>
+        public int Error;
+    }
+
+    /// <summary>The browse sessions open and their handles. Tag and equipment reference sessions
+    /// take the lowest free one of their own table, from 1; the others share a number that only
+    /// goes up.</summary>
+    internal sealed class BrowseSessions
+    {
+        private readonly Dictionary<(string Table, long Handle), BrowseSession> _open =
+            new Dictionary<(string, long), BrowseSession>();
+        private int _last;
+
+        public int Count => _open.Count;
+
+        private static string Table(string kind) =>
+            kind == Browse.TagKind || kind == Browse.RefKind ? kind : "";
+
+        public int Add(BrowseSession s)
+        {
+            string table = Table(s.Kind);
+            int h = 1;
+            if (table.Length == 0)
+                h = ++_last;
+            else
+                while (_open.ContainsKey((table, h)))
+                    h++;
+            _open[(table, h)] = s;
+            return h;
+        }
+
+        public BrowseSession? Get(long h, string kind) =>
+            _open.TryGetValue((Table(kind), h), out var s) && s.Kind == kind ? s : null;
+
+        public void Free(long h, string kind) => _open.Remove((Table(kind), h));
     }
 
     /// <summary>Browse filters and sorting.</summary>
@@ -110,6 +148,8 @@ namespace CicodeSim.Builtins
                         foreach (string v in value.Split('|', ','))
                         {
                             string x = v.Trim();
+                            if (x.Length > 1 && x[0] == '"' && x[x.Length - 1] == '"')
+                                x = x.Substring(1, x.Length - 2);
                             if (x == "*")
                                 c.AnyValue = true;
                             alts.Add(GlobRx(x));
@@ -175,6 +215,33 @@ namespace CicodeSim.Builtins
         }
 
         /// <summary>Every field the filter names is known (an unknown one makes the open fail, doc).</summary>
+        /// <summary>Refuse (raise) a filter with an unknown field, 413, or an unknown cluster,
+        /// 403: the open returns -1.</summary>
+        public static bool Refused(
+            SimHost h,
+            CicodeTask t,
+            Filter f,
+            ICollection<string> known,
+            string clusters
+        )
+        {
+            int code = FieldsKnown(f, known) ? 0 : Codes.BrowseFieldNotFound;
+            if (code == 0 && UnknownCluster(h, clusters))
+                code = Codes.ClusterNotFound;
+            if (code != 0)
+                W.Raise(t, code);
+            return code != 0;
+        }
+
+        /// <summary>One of the clusters named (separated by commas) is not in the unit.</summary>
+        public static bool UnknownCluster(SimHost h, string clusters)
+        {
+            foreach (string c in clusters.Split(','))
+                if (Tags.UnknownCluster(h.World!.Tags, c))
+                    return true;
+            return false;
+        }
+
         public static bool FieldsKnown(Filter f, ICollection<string> known)
         {
             foreach (string x in f.Fields)
@@ -204,6 +271,24 @@ namespace CicodeSim.Builtins
             foreach (string k in keys)
                 spec.Add((k, false));
             return spec;
+        }
+
+        /// <summary>A TagBrowse sort: 'FIELD:A' or 'FIELD:D' of known fields.</summary>
+        public static bool SortKnown(string sort, ICollection<string> known)
+        {
+            foreach (string s in (sort ?? "").Split(','))
+            {
+                string x = s.Trim().ToUpperInvariant();
+                if (x.Length == 0)
+                    continue;
+                int c = x.LastIndexOf(':');
+                if (c < 0 || !known.Contains(x.Substring(0, c).Trim()))
+                    return false;
+                string way = x.Substring(c + 1).Trim();
+                if (way != "A" && way != "D")
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>Sort the matches (stable), reading each sort field only when needed.</summary>
@@ -297,69 +382,115 @@ namespace CicodeSim.Builtins
         }
 
         // -- the session functions (shared by every browse kind)
-        public static BrowseSession? Session(SimHost h, in Value v, string kind)
-        {
-            var s = h.Browses.Get(A.I(v));
-            return s != null && s.Kind == kind ? s : null;
-        }
+        public static BrowseSession? Session(SimHost h, in Value v, string kind) =>
+            h.Browses.Get(A.I(v), kind);
 
+        /// <summary>First (0), Next (1) or Prev (-1). Past the last record there is no current one;
+        /// the first one stays current (a server browse leaves it). A tag browse needs First and
+        /// stays on its last record; an equipment reference browse steps past it once without an
+        /// error.</summary>
         public static Value Move(SimHost h, CicodeTask t, ArgList a, string kind, int how, bool blocking)
         {
+            // TagBrowse raises where the others return the code, EquipRefBrowse does both
+            Value Fail(int code)
+            {
+                if (
+                    kind == TagKind
+                    || kind == RefKind
+                    || (kind == AlarmKind && how == 0 && code == Codes.BrowseEof)
+                )
+                    W.Raise(t, code);
+                return W.I(kind == TagKind ? -1 : code);
+            }
             var s = Session(h, a.Get(0), kind);
             if (s == null)
-                return W.I(Codes.BrowseSessionNotFound);
+                return Fail(kind == RefKind ? Codes.BadHandle : Codes.BrowseSessionNotFound);
+            if (s.Error != 0)
+                return Fail(s.Error);
             if (blocking && t.Foreground)
                 return W.I(Codes.FgBlock);
             int c =
                 how == 0 ? 0
-                : how > 0 ? s.Cursor + 1
+                : how > 0 ? Math.Min(s.Cursor + 1, s.Count)
                 : s.Cursor - 1;
-            if (c < 0 || c >= s.Count)
-            {
-                if (how != 0)
-                    s.Cursor = c < 0 ? -1 : s.Count;
-                return W.I(Codes.BrowseEof);
-            }
-            s.Cursor = c;
-            return W.I(0);
+            bool found = c >= 0 && c < s.Count,
+                stepped = c != s.Cursor;
+            if (kind == TagKind ? found && (how == 0 || s.Cursor >= 0) : c >= 0 || kind == ServerKind)
+                s.Cursor = Math.Max(c, -1);
+            else
+                found = false;
+            if (found || (kind == RefKind && c >= 0 && (how == 0 || stepped)))
+                return W.I(0);
+            return Fail(kind == ServerKind && how < 0 ? Codes.BrowseBof : Codes.BrowseEof);
         }
+
+        internal const string TagKind = "Tag",
+            RefKind = "EquipRef";
+        private const string AlarmKind = "AlmBrowse",
+            ServerKind = "Server";
 
         public static Value GetField(SimHost h, CicodeTask t, ArgList a, string kind)
         {
+            Value Fail(int code)
+            {
+                if (kind != ServerKind) // ServerBrowse: '' and no error
+                    W.Raise(t, code);
+                return W.Empty;
+            }
             var s = Session(h, a.Get(0), kind);
             string f = A.S(a.Get(1)).Trim().ToUpperInvariant();
-            if (s == null || s.Cursor < 0 || s.Cursor >= s.Count)
-            {
-                W.Raise(t, s == null ? Codes.BrowseSessionNotFound : Codes.BrowseEof);
-                return W.Empty;
-            }
-            string? v = s.Fields != null && !s.Fields.Contains(f) ? null : s.Get(s.Order[s.Cursor], f);
-            if (v == null)
-            {
-                W.Raise(t, Codes.BrowseFieldNotFound);
-                return W.Empty;
-            }
-            return W.S(A.Cap(v));
+            if (s == null)
+                return Fail(kind == RefKind ? Codes.BadHandle : Codes.BrowseSessionNotFound);
+            if (s.Error != 0)
+                return Fail(s.Error);
+            bool asked = s.Fields == null || s.Fields.Contains(f);
+            if (kind == TagKind && (!asked || Array.IndexOf(Equipment.TagFields, f) < 0))
+                return Fail(Codes.BrowseFieldInvalid);
+            if (s.Cursor < 0 || s.Cursor >= s.Count)
+                return Fail(
+                    kind == TagKind || kind == RefKind ? Codes.BrowseEof
+                    : s.Count == 0 && s.Cursor == 0 && kind != AlarmKind ? Errors.General
+                    : NoRecord
+                );
+            string? v = asked ? s.Get(s.Order[s.Cursor], f) : null;
+            return v == null ? Fail(Codes.BrowseFieldNotFound) : W.S(A.Cap(v));
         }
+
+        /// <summary>A GetField before the first and past the last record.</summary>
+        private const int NoRecord = 428;
 
         public static Value Count(SimHost h, CicodeTask t, ArgList a, string kind)
         {
             var s = Session(h, a.Get(0), kind);
-            if (s == null)
+            if (s != null)
             {
-                W.Raise(t, Codes.BrowseSessionNotFound);
-                return W.I(-1);
+                if (s.Error != 0)
+                    W.Raise(t, s.Error);
+                return W.I(s.Count);
             }
-            return W.I(s.Count);
+            if (kind != TagKind && kind != RefKind)
+                return W.I(0);
+            W.Raise(t, kind == RefKind ? Codes.BadHandle : Errors.General);
+            return W.I(-1);
         }
 
         public static Value Close(SimHost h, CicodeTask t, ArgList a, string kind)
         {
             long hd = A.I(a.Get(0));
-            var s = h.Browses.Get(hd);
-            if (s == null || s.Kind != kind)
-                return W.I(Codes.BrowseSessionNotFound);
-            h.Browses.Free(hd);
+            var s = h.Browses.Get(hd, kind);
+            if (s == null && kind == TagKind)
+            {
+                W.Raise(t, Codes.BrowseSessionNotFound);
+                return W.I(-1);
+            }
+            if (s == null && kind == RefKind)
+            {
+                W.Raise(t, Codes.BadHandle);
+                return W.I(Codes.BadHandle);
+            }
+            if (s == null)
+                return W.I(hd < 0 && kind != ServerKind ? Codes.InvalidArg : Codes.BrowseSessionNotFound);
+            h.Browses.Free(hd, kind);
             return W.I(0);
         }
 
@@ -384,6 +515,7 @@ namespace CicodeSim.Builtins
                 Order = order,
                 Get = get,
                 Fields = FieldSet(fields),
+                Cursor = kind == RefKind ? 0 : -1,
             };
             int hd = h.Browses.Add(s);
             return W.BlockOneTurn(t, kind + "BrowseOpen", () => W.I(hd));
@@ -419,6 +551,7 @@ namespace CicodeSim.Builtins
             "CUSTOM8",
             "DEFSTATE",
             "SCHEDULED",
+            "TAGPREFIX",
         };
 
         /// <summary>An equipment browse field (null = not one of the fields).</summary>
@@ -445,8 +578,8 @@ namespace CicodeSim.Builtins
             "EquipBrowseOpen",
             Doc = "1105202",
             Blocking = true,
-            Errors = "282 in foreground code (raised, -1); 274 an unknown filter field (raised, -1)",
-            Notes = "Equipment of equip.dbf (the include chain's, the first definition of a name), sorted by name; filter as Browse; sClusters checks CLUSTER."
+            Errors = "282 in foreground code (raised, -1); 413 an unknown filter field (raised, -1)",
+            Notes = "Equipment of equip.dbf (the include chain's, the first definition of a name) that is not hidden nor below hidden equipment, sorted by name; filter as Browse; sClusters checks CLUSTER."
         )]
         private static Value EquipBrowseOpen(SimHost h, CicodeTask t, ArgList a)
         {
@@ -459,19 +592,32 @@ namespace CicodeSim.Builtins
                 fields = A.S(a.Get(1)),
                 clusters = A.S(a.Get(2));
             var fl = Browse.Compile(filter, "NAME");
-            if (!Browse.FieldsKnown(fl, EquipFields))
-            {
-                W.Raise(t, Codes.InvalidArg);
+            if (Browse.Refused(h, t, fl, EquipFields, clusters))
                 return W.I(-1);
-            }
             var cl = Browse.FieldSet(clusters);
             // the session holds indexes into the World's equipment list, not copies
             var all = w.Equipment.InOrder();
-            Func<int, string, string?> get = (i, f) => EquipBrowseField(all[i], f);
+            var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in all)
+                if (C.IEq(CitectText.Trim(e.Get("HIDDEN")), "TRUE"))
+                    hidden.Add(e.Name);
+            bool Hidden(string name)
+            {
+                for (int k = name.Length; k > 0; k = name.LastIndexOf('.', k - 1))
+                    if (hidden.Contains(name.Substring(0, k)))
+                        return true;
+                return false;
+            }
+            var cls = w.Unit.Clusters();
+            string only = cls.Count == 1 ? cls.First() : ""; // equipment without a cluster is in the only one
+            Func<int, string, string?> get = (i, f) =>
+                f == "CLUSTER" && all[i].Cluster.Length == 0 ? only : EquipBrowseField(all[i], f);
             var m = new List<int>();
             for (int i = 0; i < all.Count; i++)
             {
                 if (cl != null && !cl.Contains(all[i].Cluster.ToUpperInvariant()))
+                    continue;
+                if (hidden.Count > 0 && Hidden(all[i].Name))
                     continue;
                 int k = i;
                 if (fl.Groups.Count == 0 || Browse.Match(fl, f => get(k, f)))
@@ -509,7 +655,7 @@ namespace CicodeSim.Builtins
             "EquipBrowsePrev",
             Doc = "1105203",
             Blocking = true,
-            Errors = "410 bad session; 412 before the first record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 before the first record, which stays the current one; 282 in foreground code (returned)"
         )]
         private static Value EquipBrowsePrev(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "Equip", -1, true);
@@ -517,16 +663,20 @@ namespace CicodeSim.Builtins
         [Builtin(
             "EquipBrowseGetField",
             Doc = "1105199",
-            Errors = "410 bad session; 412 no current record; 413 unknown field (raised, '' returned)"
+            Errors = "410 bad session; 256 no records; 428 no current record; 413 unknown field (raised, '' returned)"
         )]
         private static Value EquipBrowseGetField(SimHost h, CicodeTask t, ArgList a) =>
             Browse.GetField(h, t, a, "Equip");
 
-        [Builtin("EquipBrowseNumRecords", Doc = "1105201", Errors = "410 bad session (raised, -1)")]
+        [Builtin("EquipBrowseNumRecords", Doc = "1105201", Notes = "A bad session: 0.")]
         private static Value EquipBrowseNumRecords(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Count(h, t, a, "Equip");
 
-        [Builtin("EquipBrowseClose", Doc = "1105197", Errors = "410 bad session (returned)")]
+        [Builtin(
+            "EquipBrowseClose",
+            Doc = "1105197",
+            Errors = "410 bad session; 274 a handle below 0 (returned)"
+        )]
         private static Value EquipBrowseClose(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Close(h, t, a, "Equip");
 
@@ -552,12 +702,14 @@ namespace CicodeSim.Builtins
             "CUSTOM8",
         };
 
+        private static readonly string[] RefSortFields = RefFields.Where(f => f != "REFCAT").ToArray();
+
         [Builtin(
             "EquipRefBrowseOpen",
             Doc = "1105212",
             Blocking = true,
-            Errors = "282 in foreground code (raised, -1); 274 an unknown filter field (raised, -1)",
-            Notes = "Rows of eqref.dbf (every project of the unit, compile order); a filter value without a field is EQUIP; sorted by sSort then EQUIP, ORDER."
+            Errors = "282 in foreground code (raised, -1); an unknown filter field opens a session whose every call gives 413",
+            Notes = "Rows of eqref.dbf (every project of the unit, compile order); a filter value without a field is EQUIP; sorted by the FIELD:A / FIELD:D parts of sSort (others are left out), then ORDER, REFCAT, the row. The first record is current at once; Next past the last one answers 0 the first time."
         )]
         private static Value EquipRefBrowseOpen(SimHost h, CicodeTask t, ArgList a)
         {
@@ -571,10 +723,10 @@ namespace CicodeSim.Builtins
                 sort = A.S(a.Get(2));
             var fl = Browse.Compile(filter, "EQUIP");
             if (!Browse.FieldsKnown(fl, RefFields.Concat(new[] { "NAME" }).ToArray()))
-            {
-                W.Raise(t, Codes.InvalidArg);
-                return W.I(-1);
-            }
+                // the session opens all the same; each call on it answers 413
+                return W.I(
+                    h.Browses.Add(new BrowseSession { Kind = "EquipRef", Error = Codes.BrowseFieldNotFound })
+                );
             var rows = h.TableRows("eqref.dbf", () =>
             {
                 var l = new List<Dictionary<string, string>>();
@@ -595,7 +747,12 @@ namespace CicodeSim.Builtins
                 rows,
                 fl,
                 fields,
-                Browse.SortSpec(sort, "EQUIP", "ORDER")
+                Browse.SortSpec(
+                    // (REFCAT is not a sort field)
+                    string.Join(",", sort.Split(',').Where(x => Browse.SortKnown(x, RefSortFields))),
+                    "ORDER",
+                    "REFCAT"
+                )
             );
         }
 
@@ -612,7 +769,7 @@ namespace CicodeSim.Builtins
             "EquipRefBrowseNext",
             Doc = "1105210",
             Blocking = true,
-            Errors = "410 bad session; 412 past the last record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 past the last record (raised and returned, but 0 the first time); 282 in foreground code (returned)"
         )]
         private static Value EquipRefBrowseNext(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "EquipRef", 1, true);
@@ -621,7 +778,7 @@ namespace CicodeSim.Builtins
             "EquipRefBrowsePrev",
             Doc = "1105213",
             Blocking = true,
-            Errors = "410 bad session; 412 before the first record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 before the first record, which stays the current one (raised and returned); 282 in foreground code (returned)"
         )]
         private static Value EquipRefBrowsePrev(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "EquipRef", -1, true);
@@ -662,7 +819,7 @@ namespace CicodeSim.Builtins
             "EquipStateBrowseOpen",
             Doc = "1105219",
             Blocking = true,
-            Errors = "282 in foreground code (raised, -1); 274 an unknown filter field (raised, -1)",
+            Errors = "282 in foreground code; 413 an unknown filter field; 403 an unknown cluster (raised, -1)",
             Notes = "Rows of eqstate.dbf; a filter value without a field is EQUIPMENT; sorted by EQUIPMENT, NAME (verify the order)."
         )]
         private static Value EquipStateBrowseOpen(SimHost h, CicodeTask t, ArgList a)
@@ -675,11 +832,8 @@ namespace CicodeSim.Builtins
             string filter = A.S(a.Get(0)),
                 fields = A.S(a.Get(1));
             var fl = Browse.Compile(filter, "EQUIPMENT");
-            if (!Browse.FieldsKnown(fl, StateFields))
-            {
-                W.Raise(t, Codes.InvalidArg);
+            if (Browse.Refused(h, t, fl, StateFields, A.S(a.Get(2))))
                 return W.I(-1);
-            }
             var rows = h.TableRows("eqstate.dbf", () =>
             {
                 var l = new List<Dictionary<string, string>>();
@@ -725,7 +879,7 @@ namespace CicodeSim.Builtins
             "EquipStateBrowsePrev",
             Doc = "1105220",
             Blocking = true,
-            Errors = "410 bad session; 412 before the first record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 before the first record, which stays the current one; 282 in foreground code (returned)"
         )]
         private static Value EquipStateBrowsePrev(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "EquipState", -1, true);
@@ -733,7 +887,7 @@ namespace CicodeSim.Builtins
         [Builtin(
             "EquipStateBrowseGetField",
             Doc = "1105217",
-            Errors = "410 bad session; 412 no current record; 413 unknown field (raised, '' returned)"
+            Errors = "410 bad session; 256 no records; 428 no current record; 413 unknown field (raised, '' returned)"
         )]
         private static Value EquipStateBrowseGetField(SimHost h, CicodeTask t, ArgList a) =>
             Browse.GetField(h, t, a, "EquipState");
@@ -756,20 +910,19 @@ namespace CicodeSim.Builtins
             "STATE",
         };
 
-        private static string? EquipField(SimHost h, EquipDef e, string field)
+        /// <summary>A field of equip.dbf (and PARENT), null for an unknown one.</summary>
+        private static string? EquipField(EquipDef e, string f)
         {
-            string f = field.Trim().ToUpperInvariant();
-            if (RuntimeFields.Contains(f))
-                return h.World != null ? h.World.Equipment.Runtime(e, f)
-                    : f == "STATE" ? e.Get("DEFSTATE")
-                    : "0";
             if (f == "PARENT")
                 return e.Parent;
             if (f == "NAME")
                 return e.Name;
-            if (Array.IndexOf(EquipFields, f) < 0)
+            if (Array.IndexOf(EquipFields, f) < 0 && f != "SCHEDID" && f != "PARAM")
                 return null;
-            return e.Get(f);
+            string v = e.Get(f);
+            if (f == "SCHEDULED" || f == "HIDDEN")
+                return CitectText.Upper(CitectText.Trim(v)) is "TRUE" or "1" ? "1" : "0";
+            return v.Length == 0 && f == "AREA" ? "0" : v;
         }
 
         private static EquipDef? FindEquip(World.World w, string name, string cluster)
@@ -791,12 +944,15 @@ namespace CicodeSim.Builtins
             return e;
         }
 
+        private static string Plain(string name, EquipDef? e) =>
+            e != null && name.Length > e.Name.Length ? name.Substring(name.Length - e.Name.Length) : name;
+
         [Builtin(
             "EquipGetProperty",
             Doc = "1105206",
             Blocking = true,
-            Errors = "274 bad mode; 289 unknown equipment; 348 unknown field, or a runtime field in mode 2; 282 mode 0 in foreground code (raised, '' returned)",
-            Notes = "Fields of equip.dbf (+ PARENT); runtime fields MODE / DRMODE (default 0) and STATE (default DEFSTATE) as EquipSetProperty left them; mode 0 blocks one turn (the report server), 1 and 3 answer from the cache at once, 2 from the local tables."
+            Errors = "274 bad mode, or a field the server does not know (348 in mode 2); 289 unknown equipment (424 in mode 2, none in mode 3), or MODE / DRMODE / STATE of one that is not scheduled; 348 MODE / DRMODE / STATE in mode 2; 432 mode 1, and mode 3 for a field that is not in equip.dbf, before the property has been loaded; 282 mode 0 in foreground code (raised, '' returned)",
+            Notes = "Fields of equip.dbf (+ PARENT); MODE, STATE and DRMODE of scheduled equipment (World.EquipStates). Mode 0 blocks one turn (the server) and clears the task's error, 1 reads the client's cache (World.PropertyCache), 2 the local tables, 3 the local tables, else the cache."
         )]
         private static Value EquipGetProperty(SimHost h, CicodeTask t, ArgList a)
         {
@@ -804,7 +960,7 @@ namespace CicodeSim.Builtins
             if (w == null)
                 return Tags.NoWorld("EquipGetProperty");
             string name = A.S(a.Get(0)),
-                field = A.S(a.Get(1));
+                f = A.S(a.Get(1)).Trim().ToUpperInvariant();
             long mode = a.Count > 2 ? A.Short(A.I(a.Get(2))) : 3;
             string cluster = A.S(a.Get(3));
             if (mode < 0 || mode > 3)
@@ -812,46 +968,52 @@ namespace CicodeSim.Builtins
                 W.Raise(t, Codes.InvalidArg);
                 return W.Empty;
             }
-            Value Now()
+            if (mode == 0 && t.Foreground)
             {
-                var e = FindEquip(w, name, cluster);
-                if (e == null)
-                {
-                    W.Raise(t, Codes.NameNotFound);
-                    return W.Empty;
-                }
-                if (mode == 2 && RuntimeFields.Contains(field.Trim()))
-                {
-                    W.Raise(t, Codes.PropertyNotFound);
-                    return W.Empty;
-                }
-                string? v = EquipField(h, e, field);
-                if (v == null)
-                {
-                    W.Raise(t, Codes.PropertyNotFound);
-                    return W.Empty;
-                }
-                return W.S(A.Cap(v));
+                W.Raise(t, Codes.FgBlock);
+                return W.Empty;
             }
+            Value Fail(int code)
+            {
+                W.Raise(t, code);
+                return W.Empty;
+            }
+            var e = FindEquip(w, name, cluster);
+            bool runtime = RuntimeFields.Contains(f);
+            string? local = e == null || runtime ? null : EquipField(e, f);
+            if (mode == 2)
+                return e == null ? Fail(Codes.TagNotFound)
+                    : local == null ? Fail(Codes.PropertyNotFound)
+                    : W.S(A.Cap(local));
+            if (mode == 3 && (e == null || local != null))
+                return W.S(A.Cap(local ?? ""));
+            Value Server() =>
+                e == null ? Fail(Codes.NameNotFound)
+                : runtime ? (w.Equipment.Runtime(e, f) is string v ? W.S(A.Cap(v)) : Fail(Codes.NameNotFound))
+                : local == null ? Fail(Codes.InvalidArg)
+                : W.S(A.Cap(local));
+            var cache = ProcessData.Of(h).Properties;
+            // (the client keeps an equipment apart under each way its name is written, its cluster left out)
+            object of = Plain(name, e);
+            string key = f;
+            double Ms() => t.Vm.Clock.MonotonicMs();
             if (mode == 0)
-            {
-                if (t.Foreground)
+                return W.BlockOneTurn(t, "EquipGetProperty(" + name + ")", () =>
                 {
-                    W.Raise(t, Codes.FgBlock);
-                    return W.Empty;
-                }
-                return W.BlockOneTurn(t, "EquipGetProperty(" + name + ")", () => Now());
-            }
-            return Now();
+                    cache.Keep(of, key, Ms());
+                    t.Error = 0; // the server's answer sets the error
+                    return Server();
+                });
+            return cache.Ask(of, key, Ms()) ? Server() : Fail(Codes.PropertyNotReady);
         }
 
         [Builtin(
             "EquipSetProperty",
             Doc = "1105214",
             Blocking = true,
-            Effects = "sets the equipment's runtime MODE, STATE or DRMODE",
-            Errors = "289 unknown equipment; 274 a field other than MODE / STATE / DRMODE, or STATE when MODE is not 2; 282 in foreground code (returned)",
-            Notes = "Blocks one turn (the scheduler engine)."
+            Effects = "sets the MODE, STATE or DRMODE of scheduled equipment; the state's entry action runs",
+            Errors = "289 unknown equipment, one that is not scheduled or a state it does not have; 403 unknown cluster; 274 a field other than MODE / STATE / DRMODE, a MODE that is not 0 or 2, a DRMODE that is no number, or STATE when MODE is not 2; 282 in foreground code (returned)",
+            Notes = "Blocks one turn (World.EquipStates)."
         )]
         private static Value EquipSetProperty(SimHost h, CicodeTask t, ArgList a)
         {
@@ -862,16 +1024,18 @@ namespace CicodeSim.Builtins
                 return W.I(Codes.FgBlock);
             string name = A.S(a.Get(0)),
                 field = A.S(a.Get(1)).Trim().ToUpperInvariant(),
-                value = A.S(a.Get(2));
-            var e = FindEquip(w, name, A.S(a.Get(3)));
+                cluster = A.S(a.Get(3));
+            if (Tags.UnknownCluster(w.Tags, cluster))
+                return W.I(Codes.ClusterNotFound);
+            var e = FindEquip(w, name, cluster);
             if (e == null)
                 return W.I(Codes.NameNotFound);
             if (!RuntimeFields.Contains(field))
                 return W.I(Codes.InvalidArg);
-            if (field == "STATE" && EquipField(h, e, "MODE") != "2")
-                return W.I(Codes.InvalidArg);
-            w.Equipment.SetRuntime(e, field, value);
-            return W.BlockOneTurn(t, "EquipSetProperty(" + name + ")", () => W.I(0));
+            int code = w.Equipment.States.Set(e, field, A.S(a.Get(2)));
+            if (code == 0)
+                w.Equipment.States.Pass(w.Clock.Unix());
+            return W.BlockOneTurn(t, "EquipSetProperty(" + name + ")", () => W.I(code));
         }
 
         [Builtin(
@@ -981,7 +1145,7 @@ namespace CicodeSim.Builtins
                 case "CLUSTER":
                     return d.Cluster;
                 case "TYPE":
-                    return d.GeneralType.ToString(CultureInfo.InvariantCulture);
+                    return d.Type.ToString(CultureInfo.InvariantCulture);
                 case "ADDR":
                     return d.Address;
                 case "ARR_SIZE":
@@ -989,15 +1153,15 @@ namespace CicodeSim.Builtins
                 case "COMMENT":
                     return d.Comment;
                 case "DEADBAND":
-                    return d.Deadband.HasValue ? TagTypes.NumText(d.Deadband.Value) : "";
+                    return TagTypes.NumText(d.Deadband ?? 0, true);
                 case "ENG_FULL":
-                    return TagTypes.NumText(d.EngRange().hi);
+                    return TagTypes.NumText(d.EngRange().hi, true);
                 case "ENG_ZERO":
-                    return TagTypes.NumText(d.EngRange().lo);
+                    return TagTypes.NumText(d.EngRange().lo, true);
                 case "RAW_FULL":
-                    return TagTypes.NumText(d.RawRange().hi);
+                    return TagTypes.NumText(d.RawRange().hi, true);
                 case "RAW_ZERO":
-                    return TagTypes.NumText(d.RawRange().lo);
+                    return TagTypes.NumText(d.RawRange().lo, true);
                 case "ENG_UNITS":
                     return d.EngUnits;
                 case "EQUIPMENT":
@@ -1006,7 +1170,7 @@ namespace CicodeSim.Builtins
                 case "TAG ITEM":
                     return d.Item;
                 case "FORMAT":
-                    return d.Format;
+                    return TagTypes.FormatWord(d.DisplayFormat).ToString(CultureInfo.InvariantCulture);
                 case "FULLNAME":
                     return d.Cluster.Length > 0 ? d.Cluster + "." + d.Name : d.Name;
                 case "IODEV":
@@ -1089,8 +1253,6 @@ namespace CicodeSim.Builtins
                     case "ITEM":
                     case "TAG ITEM":
                         return Raw(ti, row, "ITEM");
-                    case "FORMAT":
-                        return Raw(ti, row, "FORMAT");
                     case "IODEV":
                         return Raw(ti, row, "UNIT");
                     case "FULLNAME":
@@ -1127,7 +1289,7 @@ namespace CicodeSim.Builtins
             "TagBrowseOpen",
             Doc = "1192732",
             Blocking = true,
-            Errors = "282 in foreground code; 274 an unknown filter field (raised, -1)",
+            Errors = "282 in foreground code; 274 an unknown filter field, or a sort that is not FIELD:A / FIELD:D; 403 an unknown cluster (raised, -1)",
             Notes = "Every variable tag of the unit (variable.dbf, not local variables), filtered, sorted by sSort then CLUSTER, TAG; runtime fields (VALUE, FIELD ...) are the World's values when the session opens."
         )]
         private static Value TagBrowseOpen(SimHost h, CicodeTask t, ArgList a)
@@ -1141,9 +1303,17 @@ namespace CicodeSim.Builtins
                 fields = A.S(a.Get(1)),
                 sort = A.S(a.Get(2)),
                 clusters = A.S(a.Get(3));
-            if (!Browse.FieldsKnown(Browse.Compile(filter, "TAG"), TagFields))
+            if (
+                !Browse.FieldsKnown(Browse.Compile(filter, "TAG"), TagFields)
+                || !Browse.SortKnown(sort, TagFields)
+            )
             {
                 W.Raise(t, Codes.InvalidArg);
+                return W.I(-1);
+            }
+            if (Browse.UnknownCluster(h, clusters))
+            {
+                W.Raise(t, Codes.ClusterNotFound);
                 return W.I(-1);
             }
             var cl = Browse.FieldSet(clusters);
@@ -1223,7 +1393,7 @@ namespace CicodeSim.Builtins
             "TagBrowseFirst",
             Doc = "1192728",
             Blocking = true,
-            Errors = "410 bad session; 412 no records; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 no records (raised, -1); 282 in foreground code (returned)"
         )]
         private static Value TagBrowseFirst(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "Tag", 0, true);
@@ -1232,7 +1402,7 @@ namespace CicodeSim.Builtins
             "TagBrowseNext",
             Doc = "1192730",
             Blocking = true,
-            Errors = "410 bad session; 412 past the last record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 past the last record, which stays the current one, or without TagBrowseFirst (raised, -1); 282 in foreground code (returned)"
         )]
         private static Value TagBrowseNext(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "Tag", 1, true);
@@ -1241,7 +1411,7 @@ namespace CicodeSim.Builtins
             "TagBrowsePrev",
             Doc = "1192733",
             Blocking = true,
-            Errors = "410 bad session; 412 before the first record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 before the first record, which stays the current one, or without TagBrowseFirst (raised, -1); 282 in foreground code (returned)"
         )]
         private static Value TagBrowsePrev(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "Tag", -1, true);
@@ -1249,16 +1419,16 @@ namespace CicodeSim.Builtins
         [Builtin(
             "TagBrowseGetField",
             Doc = "1192729",
-            Errors = "410 bad session; 412 no current record; 413 unknown field (raised, '' returned)"
+            Errors = "410 bad session; 412 no records or no TagBrowseFirst; 414 a field that is unknown or was not asked for (raised, '' returned)"
         )]
         private static Value TagBrowseGetField(SimHost h, CicodeTask t, ArgList a) =>
             Browse.GetField(h, t, a, "Tag");
 
-        [Builtin("TagBrowseNumRecords", Doc = "1192731", Errors = "410 bad session (raised, -1)")]
+        [Builtin("TagBrowseNumRecords", Doc = "1192731", Errors = "256 bad session (raised, -1)")]
         private static Value TagBrowseNumRecords(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Count(h, t, a, "Tag");
 
-        [Builtin("TagBrowseClose", Doc = "1192727", Blocking = true, Errors = "410 bad session (returned)")]
+        [Builtin("TagBrowseClose", Doc = "1192727", Blocking = true, Errors = "410 bad session (raised, -1)")]
         private static Value TagBrowseClose(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Close(h, t, a, "Tag");
     }

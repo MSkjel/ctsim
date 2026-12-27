@@ -843,6 +843,7 @@ namespace CicodeSim.Sim
                 );
             _models[Key(inst.Name)] = model;
             Take(inst, model.Drawing);
+            CicodeExtents.StaticTexts(Display, inst);
             if (inst.Runtime is PageRun run)
             {
                 foreach (var o in run.Objects)
@@ -928,6 +929,7 @@ namespace CicodeSim.Sim
                 ao.Metadata.Clear();
                 ao.Metadata.AddRange(d.Metadata);
                 ao.ReapplyCicodeMeta();
+                ao.Home = null;
                 ao.HasKeyCommand |= d.HasKeyCommand;
                 ao.HasTouch |= d.HasTouch;
                 if (d.Tip.Length > 0 && !ao.TipSet)
@@ -988,6 +990,8 @@ namespace CicodeSim.Sim
                 {
                     if (x0 != null && y0 != null)
                         anim.Mouse(window, (int)Math.Floor(x0.Value), (int)Math.Floor(y0.Value));
+                    if (button == MouseLeft && kind != "up")
+                        Display.Clicked = Display.Focus = window;
                     // a release goes the left way whatever the keys held then (the press holds
                     // the mouse: the slider it grabbed is let go, the repeat ends)
                     if (button != MouseLeft || (modBits != 0 && kind != "up"))

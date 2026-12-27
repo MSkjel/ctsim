@@ -282,8 +282,9 @@ namespace CicodeSim.Tests.Compiler
             Assert.Equal(new[] { ("sg", "x") }, Kv("?x?")); // 5 i12
             Assert.Equal(("pic", "###.#"), Kv("x:###.#")[2]); // 8.3
             Assert.Equal(("pic", "#0.##EU"), Kv("x:#0.##EU")[2]);
-            Assert.Equal(new[] { Op("%"), N("x"), Op("%") }, Kv("%x%")); // .ci: plain tokens
-            Assert.Equal(new[] { ("genie", "x") }, Kv("%x%", mode: "page")); // page: a genie token
+            Assert.Equal(new[] { ("sg", "INT x") }, Kv("?INT x?"));
+            foreach (string mode in new[] { "ci", "page" }) // a genie's input is filled in before
+                Assert.Equal(new[] { Op("%"), N("x"), Op("%") }, Kv("%x%", mode: mode));
             Assert.Equal(new[] { Op("'"), N("a"), Op("'") }, Kv("'a'")); // 5 s06
         }
 
@@ -385,7 +386,6 @@ namespace CicodeSim.Tests.Compiler
             );
             Assert.Equal(new[] { ("bad", "\n\n\n\n\n") }, Kv("\"^n^n^n^n^n"));
             // a long 'a?a?a? ...' run and an open string full of escapes lex in linear time
-            var sw = Stopwatch.StartNew();
             var (ts, _) = Toks(string.Concat(Enumerable.Repeat("a?", 100_000)));
             Assert.Equal(199_997, ts.Count); // ... a ? then the run 'a?a?'
             Assert.Equal(("sg", "a?a?"), (K.Text(ts[ts.Count - 1].Kind), ts[ts.Count - 1].SValue));
@@ -399,7 +399,25 @@ namespace CicodeSim.Tests.Compiler
             var (qt, qd) = Toks("s = \"" + string.Concat(Enumerable.Repeat("^\"", 200_000)) + "\"");
             Assert.Equal((K.Bad, new string('"', 255)), (qt[2].Kind, qt[2].SValue)); // E2055 (4.4)
             Assert.Equal("E2055", qd[0]);
-            Assert.True(sw.Elapsed.TotalSeconds < 5, sw.Elapsed.ToString());
+            // four times the text: about four times the time (sixteen were it quadratic)
+            foreach (var (head, part) in new[] { ("", "a?"), ("s = \"", "^n"), ("s = \"", "^\"") })
+            {
+                double Best(int n)
+                {
+                    string text = head + string.Concat(Enumerable.Repeat(part, n));
+                    double best = double.MaxValue;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var sw = Stopwatch.StartNew();
+                        Toks(text);
+                        best = Math.Min(best, sw.Elapsed.TotalSeconds);
+                    }
+                    return best;
+                }
+                double one = Best(50_000),
+                    four = Best(200_000);
+                Assert.True(four < 9 * one + 0.2, part + ": " + one + " s, then " + four + " s");
+            }
         }
 
         [Fact]

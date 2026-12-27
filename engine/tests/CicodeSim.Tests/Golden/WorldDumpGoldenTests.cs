@@ -36,8 +36,8 @@ namespace CicodeSim.Tests.Golden
 
         [GoldenTheory]
         [Trait("Golden", "light")]
-        [InlineData("ExampleSA", 12402)]
-        [InlineData("Example", 6304)]
+        [InlineData("ExampleSA", 12404)]
+        [InlineData("Example", 6306)]
         public void DumpMatchesTheGolden(string project, int records)
         {
             string file = "world_" + project + ".jsonl.gz";

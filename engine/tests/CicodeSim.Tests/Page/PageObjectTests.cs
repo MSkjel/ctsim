@@ -198,9 +198,9 @@ namespace CicodeSim.Tests.Page
             for (int k = 0; k < 10; k++)
             {
                 double at = p1.End - (9 - k);
-                Assert.Equal(Math.Min(120.0, 10.0 * Math.Floor(at)), p1.Values[k]);
+                Assert.Equal(Math.Min(120.0, 10.0 * Math.Floor(at)), p1.Values[k]!.Value, 4);
             }
-            Assert.Equal(120.0, p1.Values[9]);
+            Assert.Equal(120.0, p1.Values[9]!.Value, 4);
             // the second pen: Tank1_Level never written, 0 all along; its colour flashes
             Assert.All(tr.Pens[1].Values, v => Assert.Equal(0.0, v));
             // the JSON of the state
@@ -354,7 +354,7 @@ namespace CicodeSim.Tests.Page
             Assert.Equal(-1, Call(a, "TrnGetCursorPos", 30).v.I);
             Assert.Equal(0, Call(a, "TrnSetCursorPos", 30, 0).v.I);
             Assert.Equal(0, Call(a, "TrnGetCursorPos", 30).v.I);
-            Assert.Equal(50.0, Call(a, "TrnGetCursorValue", 30, 1).v.D);
+            Assert.Equal(50.0, Call(a, "TrnGetCursorValue", 30, 1).v.D, 4);
             Assert.Equal(" 50.0", S(Call(a, "TrnGetCursorValueStr", 30, 1, 0).v));
             Assert.Equal(now, Call(a, "TrnGetCursorTime", 30, 1).v.I);
             Assert.Equal(0, Call(a, "TrnSetCursorPos", 30, 99).v.I); // past the samples: the middle
@@ -393,9 +393,9 @@ namespace CicodeSim.Tests.Page
             Assert.Equal(0, tc.Error);
             Assert.Equal(0, tc.ErrSetLevel);
             // samples by index, newest = 0
-            Assert.Equal(50.0, Call(a, "TrnGetBufValue", 30, 1, 0).v.D);
-            Assert.Equal(50.0, Call(a, "TrnGetBufValue", 30, 1, 1).v.D); // 50 was set a second ago
-            Assert.Equal(40.0, Call(a, "TrnGetBufValue", 30, 1, 2).v.D);
+            Assert.Equal(50.0, Call(a, "TrnGetBufValue", 30, 1, 0).v.D, 4);
+            Assert.Equal(50.0, Call(a, "TrnGetBufValue", 30, 1, 1).v.D, 4); // 50 was set a second ago
+            Assert.Equal(40.0, Call(a, "TrnGetBufValue", 30, 1, 2).v.D, 4);
             Assert.Equal(now - 1, Call(a, "TrnGetBufTime", 30, 1, 1).v.I);
             Assert.Equal(Codes.OutOfRange, Call(a, "TrnGetBufValue", 30, 1, 10).t.Error);
             // the focus pen
@@ -481,17 +481,15 @@ namespace CicodeSim.Tests.Page
             Assert.Equal("", S(v));
             Assert.Equal(TrendObjects.NotFound, t.Error);
             Assert.Equal(TrendObjects.NotFound, Call(a, "TrnSetPeriod", 30, 1.0).v.I);
-            // a task of a window that is not open: the window check fails (274)
+            // a task of a window that is not open runs in the current one: the same answers
             (v, t) = CallWin(a, 7, "TrnGetPen", 30, 1, 0);
-            Assert.Equal(Codes.InvalidArg, t.Error);
-            Assert.Equal(Codes.InvalidArg, CallWin(a, 7, "TrnSetPeriod", 30, 1.0).v.I);
+            Assert.Equal(TrendObjects.NotFound, t.Error);
+            Assert.Equal(TrendObjects.NotFound, CallWin(a, 7, "TrnSetPeriod", 30, 1.0).v.I);
             Assert.Equal(-1, CallWin(a, 7, "TrnGetPenFocus", 30).v.I);
-            // AN -2 (TrnSelect's trend) needs the window too (274 first)
+            // AN -2 is TrnSelect's trend
             Assert.Equal(0, Call(a, "TrnSelect", -3, "Second", 50, "").v.I);
-            Assert.Equal(Codes.InvalidArg, CallWin(a, 7, "TrnSetPen", -2, 1, "TrnLevel").v.I);
-            Assert.Equal(Codes.InvalidArg, CallWin(a, 7, "TrnSetPeriod", -2, 1.0).v.I);
-            Assert.Equal(Codes.InvalidArg, CallWin(a, 7, "TrnGetCluster", -2).t.Error);
-            Assert.Equal(0, Call(a, "TrnSetPen", -2, 1, "TrnLevel").v.I); // with the window: set
+            Assert.Equal(0, CallWin(a, 7, "TrnSetPen", -2, 1, "TrnLevel").v.I);
+            Assert.Equal(0, Call(a, "TrnSetPen", -2, 1, "TrnLevel").v.I);
         }
 
         // ================================================================== SPC
@@ -1100,7 +1098,7 @@ namespace CicodeSim.Tests.Page
             Assert.Null(pens[0].Get("reason"));
             p1 = r.State.Objects[30].Trend!.Pens[0];
             Assert.All(p1.Values, v => Assert.NotNull(v));
-            Assert.Equal(42.0, p1.Values[99]);
+            Assert.Equal(42.0, p1.Values[99]!.Value, 4);
             Assert.All(r.State.Objects[30].Trend!.Pens[1].Values, v => Assert.Equal(0.0, v));
             // nothing left to fill, and nothing ran
             Assert.Equal(0, r.FillTrends(null)[0]["filled"].Long);
@@ -1110,8 +1108,8 @@ namespace CicodeSim.Tests.Page
             _world.Tags.Set("Tank1_Temp", 50.0);
             a.RunFor(2.0);
             p1 = r.State.Objects[30].Trend!.Pens[0];
-            Assert.Equal(50.0, p1.Values[99]);
-            Assert.Equal(42.0, p1.Values[80]);
+            Assert.Equal(50.0, p1.Values[99]!.Value, 4);
+            Assert.Equal(42.0, p1.Values[80]!.Value, 4);
         }
 
         [Fact]

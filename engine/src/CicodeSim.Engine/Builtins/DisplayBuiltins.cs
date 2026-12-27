@@ -80,12 +80,17 @@ namespace CicodeSim.Builtins
         [Builtin(
             "PageInfo",
             Doc = "1188754",
-            Errors = "256 no open window or no page, or a type outside 0..31 (raised, \"\")",
-            Notes = "0 NAME (a leading '!' as a space), 1 ALIAS, 2 TITLE, 3 BGND_FILE, 4 SYMB_FILE, 5 NEXT_PAGE, 6 PREV_PAGE, 31 CON_TYPE (the page .RDB Control record); 7 scans since shown; 8..10 parent / first child / next child window (creation order); 11 mode; 12 / 21 width, 13 / 22 height (the page size); 14 / 15 window x / y; 16 / 17 the window scale (%g, 1 unscaled); 18 flash phase + 1; 19 / 20 '1' inside the animation / communication cycle; 23 the highest AN, 24 the number of ANs; 25 '1' once On Page Shown ran; 26 the page cluster; 27 '0'; 28 / 29 the client left / top; 30 the screen of the window ([MultiMonitors] ScreenProfile's .cts file: ScreenProfile; '' without a profile)."
+            Errors = "274 a type outside 0..31; 256 no open window or no page (raised, \"\")",
+            Notes = "0 NAME (a leading '!' as a space), 1 ALIAS, 2 TITLE, 3 BGND_FILE, 4 SYMB_FILE, 5 NEXT_PAGE, 6 PREV_PAGE, 31 CON_TYPE (the page .RDB Control record); 7 scans since shown; 8..10 parent / first child / next child window (creation order); 11 mode; 12 / 21 width, 13 / 22 height (the page size); 14 / 15 window x / y; 16 / 17 the window scale (%g, 1 unscaled); 18 flash phase + 1; 19 / 20 '1' inside the animation / communication cycle; 23 the highest AN, 24 the number of ANs; 25 '1' once On Page Shown ran; 26 the page cluster (the project's only one when the page names none); 27 '0'; 28 / 29 the client left / top; 30 the screen of the window ([MultiMonitors] ScreenProfile's .cts file: ScreenProfile; '' without a profile)."
         )]
         private static Value PageInfo(SimHost h, CicodeTask t, ArgList a)
         {
             long type = A.I(a.Get(0));
+            if (type < 0 || type > 31)
+            {
+                W.Raise(t, 274);
+                return W.Empty;
+            }
             var d = Of(h);
             var w = Current(h, t);
             var p = w?.Page;
@@ -184,6 +189,8 @@ namespace CicodeSim.Builtins
                     break;
                 case 26:
                     s = r.Cluster;
+                    if (s.Length == 0 && AssRules.Clusters(h.World) is { Count: 1 } only)
+                        s = only[0];
                     break;
                 case 27:
                     s = "0";
@@ -206,7 +213,7 @@ namespace CicodeSim.Builtins
             "PageGetInt",
             Doc = "1188747",
             Errors = "269 the window is not open (trapped, 0); 274 an empty label (trapped, 0)",
-            Notes = "atoi(label) = -2: the window's scan time. Else the window's integer variable (without case), 0 when missing. The variables are cleared when the window shows another page (verify)."
+            Notes = "atoi(label) = -2: the window's scan time. Else the window's integer variable (names with case), 0 when missing. The variables are cleared when the window shows another page (verify)."
         )]
         private static Value PageGetInt(SimHost h, CicodeTask t, ArgList a)
         {
@@ -515,16 +522,10 @@ namespace CicodeSim.Builtins
             }
             string target =
                 r.Index >= 0 ? r.Tag + "[" + r.Index.ToString(CultureInfo.InvariantCulture) + "]" : r.Tag;
-            return Tags.PropertyCall(
-                h,
-                t,
-                target,
-                prop,
-                cached,
-                r.Cluster,
-                d => d.Property(prop) ?? (k > 0 ? d.Info(k) : null),
-                fn
-            );
+            var asked = Tags.ByName(h, prop);
+            if (k > 0 && !World.TagDef.IsPropertyName(prop))
+                asked = Tags.ByNumber(h, k);
+            return Tags.PropertyCall(h, t, target, cached, r.Cluster, asked, fn);
         }
 
         /// <summary>An association argument ('Equip', '?Equip?', '?Equip?.Item', '5') as the

@@ -206,6 +206,9 @@ namespace CicodeSim.World.Display
         public TrendInfo? Trend;
         public bool HasKeyCommand;
         public bool HasTouch;
+
+        /// <summary>A plain drawn object: the compiled page has no AN for it.</summary>
+        public bool Background;
     }
 
     /// <summary>A page association (attributes list 2: name, default, value on error,
@@ -243,6 +246,8 @@ namespace CicodeSim.World.Display
             if (!Objects.ContainsKey(o.An))
                 Order.Add(o.An);
             Objects[o.An] = o;
+            if (o.Parent != o.An && Get(o.Parent) is DrawObject p && !p.Children.Contains(o.An))
+                p.Children.Add(o.An);
         }
     }
 }

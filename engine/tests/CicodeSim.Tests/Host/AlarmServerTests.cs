@@ -89,7 +89,7 @@ namespace CicodeSim.Tests.Host
                         // the alarms a compiled page reads, or of the equipment its tags belong to
                         var pg = c.Ok("ctsim/alarms", Args(("page", "Mixing_L3")));
                         Assert.True(pg["total"].Long > 0 && pg["total"].Long < total);
-                        // equipment with the runtime fields: scheduled = 0 / DEFSTATE / 0, else Unknown
+                        // equipment with the runtime fields: scheduled = 0 / DEFSTATE / 0, else none
                         var eq = c.Ok("ctsim/equipment", Args(("filter", "Company.TopMilk.Mixing")));
                         var m = eq["equipment"].Items.Single(x => x["name"].Str == "Company.TopMilk.Mixing");
                         Assert.True(m["scheduled"].Bool);
@@ -99,10 +99,7 @@ namespace CicodeSim.Tests.Host
                             ]
                             .Items.Single(x => x["name"].Str == "Company.Library.Drive01");
                         Assert.False(d["scheduled"].Bool);
-                        Assert.Equal(
-                            ("Unknown", "Unknown", "Unknown"),
-                            (d["MODE"].Str, d["STATE"].Str, d["DRMODE"].Str)
-                        );
+                        Assert.Equal(("", "", ""), (d["MODE"].Str, d["STATE"].Str, d["DRMODE"].Str));
                         Assert.True(c.Ok("ctsim/equipment")["total"].Long > 50);
                         var bad = c.Request("ctsim/alarms", Args(("start", -1)));
                         Assert.False(bad["success"].Bool);

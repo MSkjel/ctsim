@@ -269,6 +269,15 @@ namespace CicodeSim.Project
             }
         }
 
+        /// <summary>Whether a label takes arguments ('IFDEF(sTag,sTrue,sFalse)'): the compiler puts
+        /// its text in, the compiled project has no such function.</summary>
+        public bool IsLabelCall(string name)
+        {
+            string head = CitectText.Lower(name) + "(";
+            return Rows("labels.dbf")
+                .Exists(x => CitectText.Lower(x.row.Get("NAME")).StartsWith(head, StringComparison.Ordinal));
+        }
+
         /// <summary>An integer field that may hold a number or a label (alarm CATEGORY
         /// '_LOOPS_MEDIUM', PRIV '_PRIV_ACK'): its integer value, <paramref name="def"/> when it
         /// is neither.</summary>

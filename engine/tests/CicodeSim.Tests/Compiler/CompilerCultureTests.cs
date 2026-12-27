@@ -52,7 +52,15 @@ namespace CicodeSim.Tests.Compiler
                         int k = 0;
                         foreach (var d in m.GetCustomAttributes<InlineDataAttribute>())
                         foreach (var row in d.GetData(m))
-                            yield return (type.Name + "." + m.Name + "#" + k++, m, row);
+                        {
+                            // (the arguments left out are the method's defaults)
+                            var rest = m.GetParameters().Skip(row.Length).Select(p => p.DefaultValue);
+                            yield return (
+                                type.Name + "." + m.Name + "#" + k++,
+                                m,
+                                row.Concat(rest).ToArray()
+                            );
+                        }
                     }
                     else if (m.GetParameters().Length == 0)
                         yield return (type.Name + "." + m.Name, m, Array.Empty<object?>());

@@ -422,7 +422,7 @@ namespace CicodeSim.Builtins
             Doc = "1192589",
             Effects = "replaces the group's elements with the list",
             Errors = "269 a bad handle (returned)",
-            Notes = "A list of numbers and 'a..b' ranges separated by ',' (elements outside 0..16375 are skipped); the list is read up to the first token it does not expect."
+            Notes = "A list of numbers and 'a..b' ranges separated by ',' (elements outside 0..16375 are skipped; a range that runs down is its last number); the list is read up to the first token it does not expect."
         )]
         private static Value StrToGrp(SimHost h, CicodeTask t, ArgList a)
         {
@@ -459,7 +459,7 @@ namespace CicodeSim.Builtins
                         p++;
                 }
                 if (lo < Elements && hi < Elements)
-                    for (long i = lo; i <= hi; i++)
+                    for (long i = Math.Min(lo, hi); i <= hi; i++)
                         g.Has[i] = true;
                 if (p < s.Length && s[p] == ',')
                 {

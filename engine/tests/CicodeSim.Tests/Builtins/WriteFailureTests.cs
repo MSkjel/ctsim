@@ -124,23 +124,46 @@ namespace CicodeSim.Tests.Builtins
                 Ret(pb, "late", "TagWrite", "Tank1_Level", "150", 0, 0, "");
                 Ret(pb, "wait", "TagWrite", "Tank1_Level", "150", 0, 1, "");
                 Ret(pb, "text", "TagWrite", "Tank1_Level", "abc", 0, 0, "");
+                Ret(pb, "textWait", "TagWrite", "Tank1_Level", "abc", 0, 1, "");
                 Ret(pb, "none", "TagWrite", "NoSuchTag", "1", 0, 0, "");
+                Ret(pb, "noneWait", "TagWrite", "NoSuchTag", "1", 0, 1, "");
+                foreach (string read in new[] { "late", "text" })
+                    pb.Function(read + "Read", "", Types.Long)
+                        .Begin()
+                        .Load("Tank1_Level")
+                        .Op("Pop")
+                        .Call(read, 0)
+                        .RetValue()
+                        .End();
             });
             var r = s.Call("wait"); // waits: the write's own result, no error and no alarm
             Assert.Equal((257L, 0), (r.Task.Result!.Value.I, r.Task.Error));
             s.W.Clock.Advance(1);
             Assert.Null(Alarm(s, 257));
-            r = s.Call("late");
+            // nothing reads the tag: the server checks the value, and only a call that waits learns of it
+            foreach (string fn in new[] { "late", "text" })
+            {
+                r = s.Call(fn);
+                Assert.Equal((0L, 0), (r.Task.Result!.Value.I, r.Task.Error));
+            }
+            s.W.Clock.Advance(1);
+            Assert.Empty(s.W.Alarms.HardwareAlarms);
+            r = s.Call("textWait");
+            Assert.Equal((274L, 0), (r.Task.Result!.Value.I, r.Task.Error));
+            // the task's code reads it: the refused value is a hardware alarm once the write comes back
+            r = s.Call("lateRead");
             Assert.Equal((0L, 0), (r.Task.Result!.Value.I, r.Task.Error));
             Assert.Null(Alarm(s, 257));
             s.W.Clock.Advance(1);
             Assert.Equal("Tank1_Level", Alarm(s, 257)!.ErrDesc);
-            // the client converts the value itself (WriteLocal) and there is no such tag: such a
-            // write is never sent, the error is the statement's
-            r = s.Call("text");
+            // the client converts the value itself (WriteLocal): such a write is never sent, the
+            // error is the statement's; the name is looked up after the call, so no error is raised
+            r = s.Call("textRead");
             Assert.Equal((434L, 434), (r.Task.Result!.Value.I, r.Task.Error));
             r = s.Call("none");
-            Assert.Equal((424L, 424), (r.Task.Result!.Value.I, r.Task.Error));
+            Assert.Equal((0L, 0), (r.Task.Result!.Value.I, r.Task.Error));
+            r = s.Call("noneWait"); // only a call that waits learns of it
+            Assert.Equal((424L, 0), (r.Task.Result!.Value.I, r.Task.Error));
         }
 
         [Fact]

@@ -499,6 +499,8 @@ namespace CicodeSim.Compiler.Syntax
             var args = new List<string>(parts.Count);
             foreach (string a in parts)
                 args.Add(CitectText.Trim(a));
+            if (args.Count > 1 && parts[parts.Count - 1].Length == 0)
+                args.RemoveAt(args.Count - 1); // 'L(a,)' has one argument, 'L(a, )' two
             if (args.Count > MaxArgs)
             {
                 end = i + 1;

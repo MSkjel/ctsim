@@ -1084,12 +1084,14 @@ namespace CicodeSim.World
             if (defn.Scaled)
                 return Value.Real(defn.ToEng(RawDouble(defn, raw)), q, t, vt, qt);
             if (defn.Type == Types.Real)
-                return Value.RealOf(type, raw.D, q, t, vt, qt);
-            return Value.Int(type, raw.L, q, t, vt, qt);
+                return Value.RealOf(type, defn.InRaw(raw.D), q, t, vt, qt);
+            return Value.Int(type, RawLong(defn, raw), q, t, vt, qt);
         }
 
         private static double RawDouble(TagDef defn, in RawVal raw) =>
             defn.RawKind == RawKind.Real ? raw.D : raw.L;
+
+        private static long RawLong(TagDef defn, in RawVal raw) => (long)defn.InRaw(raw.L);
 
         /// <summary>The engineering value of a raw value.</summary>
         public static JsonValue EngJson(TagDef defn, in RawVal raw)
@@ -1099,8 +1101,8 @@ namespace CicodeSim.World
             if (defn.Scaled)
                 return JsonValue.Of(defn.ToEng(RawDouble(defn, raw)));
             if (defn.Type == Types.Real)
-                return JsonValue.Of(raw.D);
-            return JsonValue.Of(raw.L);
+                return JsonValue.Of(defn.InRaw(raw.D));
+            return JsonValue.Of(RawLong(defn, raw));
         }
 
         internal static double EngDouble(TagDef defn, in RawVal raw)
@@ -1108,8 +1110,8 @@ namespace CicodeSim.World
             if (defn.Scaled)
                 return defn.ToEng(RawDouble(defn, raw));
             if (defn.Type == Types.Real)
-                return raw.D;
-            return raw.L;
+                return defn.InRaw(raw.D);
+            return RawLong(defn, raw);
         }
 
         // ------------------------------------------------------------------ writing
@@ -1743,6 +1745,13 @@ namespace CicodeSim.World
             : e.Kind == RawKind.Real ? JsonValue.Of(raw.D)
             : JsonValue.Of(raw.L);
 
+        /// <summary>What a tag reads after <paramref name="eng"/> is written to it: a value goes through
+        /// the raw one, in single precision for a REAL (10 may read 9.9999996).</summary>
+        internal double AsStored(TagDef defn, double eng) =>
+            defn.Type != Types.String && RawFrom(defn, WVal.Of(JsonValue.Of(eng)), false, out RawVal raw) == 0
+                ? EngDouble(defn, raw)
+                : eng;
+
         /// <summary>(raw value of the tag's type, error) for an engineering value.</summary>
         private int RawFrom(TagDef defn, in WVal value, bool scaleCheck, out RawVal raw)
         {
@@ -1755,6 +1764,9 @@ namespace CicodeSim.World
             int err = ToNumber(value, out Num num);
             if (err != 0)
                 return err;
+            bool whole = defn.Type != Types.Real && defn.Type != Types.Digital;
+            if (whole && !defn.Scaled && !num.IsInt)
+                num = Num.Float(Math.Round(num.D)); // half to even, then the range
             if (scaleCheck && defn.Type != Types.Digital) // a digital takes any non-zero as 1 (guess)
             {
                 var (lo, hi) = defn.CheckRange();
@@ -1799,8 +1811,10 @@ namespace CicodeSim.World
                 );
                 return 0;
             }
-            double n = RoundHalfAway(rd);
+            double n = Math.Round(rd);
             var (tlo, thi) = defn.TypeRange();
+            if (scaleCheck && (n < tlo || n > thi))
+                return ErrOutOfRange; // the raw value does not fit the type
             raw = RawVal.Int((long)Math.Max(tlo, Math.Min(thi, n)));
             return 0;
         }

@@ -202,6 +202,8 @@ namespace CicodeSim.Builtins
                 long start = A.Short(A.I(a.Get(0)));
                 string x = A.S(a.Get(1)),
                     sub = A.S(a.Get(2));
+                if (sub.Length == 0 && start < 0)
+                    return I(start & 0xFFFF);
                 if (start < x.Length)
                 {
                     int k = Find(x, sub, Math.Max(start, 0)); // a negative offset reads before the buffer
@@ -262,7 +264,7 @@ namespace CicodeSim.Builtins
 
             add(
                 "StrPad",
-                "(Length > 0 pads on the right, < 0 on the left, the result cut to the length)",
+                "(Length > 0 pads on the right, < 0 on the left, the result cut to the length; nothing to pad with on the left: '')",
                 (t, a) =>
                 {
                     string x = A.S(a.Get(0)),
@@ -282,6 +284,8 @@ namespace CicodeSim.Builtins
                     long pc = m2 > ln ? m2 - ln : 0;
                     if (pc < 1)
                         return S(A.To(x, m2));
+                    if (pad.Length == 0)
+                        return S("");
                     return S(A.To(Fill(pad, pc) + x, m2));
                 }
             );
@@ -351,12 +355,12 @@ namespace CicodeSim.Builtins
                 return S("");
             });
 
-            add("StrClean", "(keeps isprint characters, C locale)", (t, a) =>
+            add("StrClean", "(keeps isprint characters, C locale, and the tab)", (t, a) =>
             {
                 string x = A.S(a.Get(0));
                 var sb = new StringBuilder(x.Length);
                 foreach (char c in x)
-                    if (c >= ' ' && c <= '~')
+                    if ((c >= ' ' && c <= '~') || c == '\t')
                         sb.Append(c);
                 return S(sb.ToString());
             });

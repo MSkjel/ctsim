@@ -22,9 +22,9 @@ namespace CicodeSim.Compiler.Codegen
         )
         {
             "variable.dbf",
+            "cluster.dbf",
             "locvar.dbf",
             "labels.dbf",
-            "equip.dbf",
             "include.dbf",
         };
 

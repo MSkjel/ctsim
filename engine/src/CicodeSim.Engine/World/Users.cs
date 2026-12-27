@@ -548,9 +548,9 @@ namespace CicodeSim.World
                 case 2:
                     return s.FullName;
                 case 3:
-                    return ((long)Math.Truncate(s.LoginTime)).ToString(CultureInfo.InvariantCulture);
+                    return Since(s.LoginTime);
                 case 4:
-                    return ((long)Math.Truncate(s.LastCommand)).ToString(CultureInfo.InvariantCulture);
+                    return Since(s.LastCommand);
                 case 5:
                     return s.Commands.ToString(CultureInfo.InvariantCulture);
                 case 6:
@@ -558,6 +558,12 @@ namespace CicodeSim.World
             }
             return "";
         }
+
+        /// <summary>A time of the session; the start's until someone has logged in.</summary>
+        private string Since(double unix) =>
+            ((long)Math.Truncate(unix > 0 || Clock == null ? unix : Clock.StartUnix)).ToString(
+                CultureInfo.InvariantCulture
+            );
 
         private static HashSet<int> Levels(JsonValue value)
         {

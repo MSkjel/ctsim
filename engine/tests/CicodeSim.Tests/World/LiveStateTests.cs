@@ -201,12 +201,9 @@ namespace CicodeSim.Tests.World
         {
             var eq = _w.Equipment;
             var t1 = eq.Get("Plant.Tank1")!;
-            // not SCHEDULED: 'Unknown' for all three (live); scheduled: MODE / DRMODE 0, STATE
-            // the DEFSTATE (no scheduler)
-            Assert.Equal(
-                new[] { ("MODE", "Unknown"), ("STATE", "Unknown"), ("DRMODE", "Unknown") },
-                eq.RuntimeOf(t1)
-            );
+            // not SCHEDULED: nothing for all three; scheduled: MODE / DRMODE 0, STATE the DEFSTATE
+            // (no scheduler)
+            Assert.Equal(new[] { ("MODE", ""), ("STATE", ""), ("DRMODE", "") }, eq.RuntimeOf(t1));
             Assert.Equal(
                 new[] { ("MODE", "0"), ("STATE", "Idle"), ("DRMODE", "0") },
                 eq.RuntimeOf(eq.Get("Plant.Tank2")!)

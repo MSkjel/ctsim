@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using CicodeSim.Compiler.Semantics;
 using CicodeSim.Project;
@@ -141,32 +142,38 @@ namespace CicodeSim.Compiler.Syntax
             return j;
         }
 
+        /// <summary>The association's name from ``i`` on has a type before it ('?INT a?'). In a .ci file
+        /// one without is a run of name characters (<see cref="SuperGenie"/>).</summary>
+        private static bool Spaced(string text, int i)
+        {
+            while (CharTable[text[i]])
+                i++;
+            return text[i] != '?';
+        }
+
         /// <summary>The end of a super genie association starting at ``i``, or 0.</summary>
         public static int PageAssocEnd(string text, int i, int n)
         {
             int k = text.IndexOf('?', i + 1);
-            if (k < 0)
+            if (k <= i + 1) // '??' is none
                 return 0;
             for (int q = i + 1; q < k; q++)
                 if (!AssocTable[text[q]])
                     return 0;
-            int j = k + 1;
-            while (j < n && CharTable[text[j]])
-                j++; // the run goes on: '?SENSOR?_LL_AL'
-            return DottedEnd(text, j, n, true);
+            return AssocEnd(text, k + 1, n);
         }
 
-        /// <summary><paramref name="j"/> moved over '.Name' parts written without spaces
-        /// (<paramref name="digitParts"/>: a page field's, see PartEnd).</summary>
-        public static int DottedEnd(string text, int j, int n, bool digitParts = false)
+        /// <summary>The end of the name a page field's association starts: every name character
+        /// and dot from <paramref name="j"/> on is part of it (CtCmp32 8.50): '?SENSOR?_LL_AL',
+        /// '?Equip?.', '?Equip?..Item', '?Equip?.1'.</summary>
+        private static int AssocEnd(string text, int j, int n)
         {
-            int k;
-            while ((k = PartEnd(text, j, n, digitParts)) > 0)
-                j = k;
+            while (j < n && (CharTable[text[j]] || text[j] == '.'))
+                j++;
             return j;
         }
 
-        /// <summary>The end of a '.Part' of a dotted name, or -1.</summary>
+        /// <summary>The end of a '.Part' of a dotted name, or -1. Blanks may follow the dot.</summary>
         private static int PartEnd(string text, int j, int n, bool digitParts)
         {
             if (j + 1 >= n || text[j] != '.')
@@ -174,12 +181,26 @@ namespace CicodeSim.Compiler.Syntax
             char c = text[j + 1];
             if (StartTable[c])
                 return NameEnd(text, j + 1, n);
+            if (char.IsWhiteSpace(c))
+            {
+                int b = j + 1;
+                while (b < n && char.IsWhiteSpace(text[b]))
+                    b++;
+                return b < n && StartTable[text[b]] ? NameEnd(text, b, n) : -1;
+            }
             if (!digitParts || !IsDigit(c))
                 return -1;
             int k = j + 1;
             while (k < n && IsDigit(text[k]))
                 k++;
             return k < n && StartTable[text[k]] ? NameEnd(text, k, n) : -1;
+        }
+
+        private static string WithoutBlanks(string name)
+        {
+            if (!name.Any(char.IsWhiteSpace))
+                return name;
+            return new string(name.Where(c => !char.IsWhiteSpace(c)).ToArray());
         }
 
         /// <summary>
@@ -429,6 +450,22 @@ namespace CicodeSim.Compiler.Syntax
         }
 
         private static int HexVal(char c) => c <= '9' ? c - '0' : (c >= 'a' ? c - 'a' + 10 : c - 'A' + 10);
+
+        /// <summary>A literal with a '@(' that no ')' or ',' ends ('^)' does not).</summary>
+        private static bool OpenLocalText(string text, int start, int end)
+        {
+            int at = text.IndexOf("@(", start, end - start, StringComparison.Ordinal);
+            while (at >= 0)
+            {
+                int k = at + 2;
+                while (k < end && text[k] != ')' && text[k] != ',')
+                    k += text[k] == '^' ? 2 : 1;
+                if (k >= end)
+                    return true;
+                at = text.IndexOf("@(", k, end - k, StringComparison.Ordinal);
+            }
+            return false;
+        }
 
         /// <summary>Scan the string literal starting at ``i``. '^' escapes the next character.</summary>
         public static string ScanString(string text, int i, int n, out int end, out bool closed)
@@ -683,26 +720,23 @@ namespace CicodeSim.Compiler.Syntax
                 // super genie run: name characters and exactly two '?' (tested first)
                 if (ch == '?')
                 {
-                    if (_page)
+                    int j = PageAssocEnd(text, i, n);
+                    if (j != 0 && (_page || Spaced(text, i + 1)))
                     {
-                        int j = PageAssocEnd(text, i, n);
-                        if (j != 0)
-                        {
-                            int k = text.LastIndexOf('?', j - 1, j - i);
-                            output.Add(
-                                Tok(
-                                    K.Sg,
-                                    text.Substring(i + 1, k - i - 1),
-                                    text.Substring(i, j - i),
-                                    pos,
-                                    expanding ? useEnd : j,
-                                    glued,
-                                    label
-                                )
-                            );
-                            i = prevEnd = j;
-                            continue;
-                        }
+                        int k = text.LastIndexOf('?', j - 1, j - i);
+                        output.Add(
+                            Tok(
+                                K.Sg,
+                                text.Substring(i + 1, k - i - 1),
+                                text.Substring(i, j - i),
+                                pos,
+                                expanding ? useEnd : j,
+                                glued,
+                                label
+                            )
+                        );
+                        i = prevEnd = j;
+                        continue;
                     }
                     if (SuperGenie(text, i, output, pos, expanding ? useEnd : -1, glued, label))
                     {
@@ -725,7 +759,7 @@ namespace CicodeSim.Compiler.Syntax
                         if (_page)
                         {
                             // 'Pump?n?.Field' in a page field: the fields go with it
-                            int k = DottedEnd(text, i, n, true);
+                            int k = AssocEnd(text, i, n);
                             if (k > i)
                             {
                                 Token t = output[output.Count - 1];
@@ -784,7 +818,7 @@ namespace CicodeSim.Compiler.Syntax
                         j = pe;
                     string tokText = raw;
                     if (j != mEnd)
-                        word = tokText = text.Substring(i, j - i);
+                        word = tokText = WithoutBlanks(text.Substring(i, j - i));
                     output.Add(Tok(K.Name, word, tokText, pos, expanding ? useEnd : j, glued, label));
                     i = prevEnd = j;
                     continue;
@@ -798,7 +832,7 @@ namespace CicodeSim.Compiler.Syntax
                         int j = ne;
                         for (int pe; (pe = PartEnd(text, j, n, _page)) > 0; )
                             j = pe;
-                        string word = text.Substring(i, j - i);
+                        string word = WithoutBlanks(text.Substring(i, j - i));
                         if (word.Length > NameMax)
                             word = word.Substring(0, NameMax);
                         output.Add(
@@ -882,6 +916,8 @@ namespace CicodeSim.Compiler.Syntax
                         value = value.Substring(0, StringMax);
                         kind = K.Bad;
                     }
+                    else if (OpenLocalText(text, i, j))
+                        Err(2011, pos, Slice(text, i, j));
                     output.Add(
                         Tok(kind, value, Slice(text, i, j), pos, expanding ? useEnd : j, glued, label)
                     );
@@ -976,36 +1012,6 @@ namespace CicodeSim.Compiler.Syntax
                     i = prevEnd = j;
                     continue;
                 }
-                if (ch == '%' && _page)
-                {
-                    int k = text.IndexOf('%', i + 1);
-                    if (k > i + 1 && k < n)
-                    {
-                        bool all = true;
-                        for (int q = i + 1; q < k; q++)
-                            if (!CharTable[text[q]])
-                            {
-                                all = false;
-                                break;
-                            }
-                        if (all)
-                        {
-                            output.Add(
-                                Tok(
-                                    K.Genie,
-                                    text.Substring(i + 1, k - i - 1),
-                                    text.Substring(i, k + 1 - i),
-                                    pos,
-                                    expanding ? useEnd : k + 1,
-                                    glued,
-                                    label
-                                )
-                            );
-                            i = prevEnd = k + 1;
-                            continue;
-                        }
-                    }
-                }
                 string single = ch.ToString();
                 output.Add(Tok(ch, single, single, pos, expanding ? useEnd : i + 1, glued, label));
                 i = prevEnd = i + 1;
@@ -1050,14 +1056,12 @@ namespace CicodeSim.Compiler.Syntax
                 }
                 j++;
             }
-            if (j == i || qs != 2)
+            if (j - i <= 2 || qs != 2) // '??' is none
                 return false;
             _sgEnd = j;
             string run = text.Substring(i, j - i);
             string value =
-                run.Length >= 2 && run[0] == '?' && run[run.Length - 1] == '?'
-                    ? run.Substring(1, run.Length - 2)
-                    : run;
+                run[0] == '?' && run[run.Length - 1] == '?' ? run.Substring(1, run.Length - 2) : run;
             output.Add(Tok(K.Sg, value, run, pos, useEnd >= 0 ? useEnd : j, glued, label));
             return true;
         }

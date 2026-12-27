@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
+using CicodeSim.Project;
 using CicodeSim.Values;
 using CicodeSim.Vm;
 
@@ -113,7 +115,7 @@ namespace CicodeSim.Builtins
                         x.Data["trace"] = mode;
                 return W.I(0);
             }
-            var task = Tasks.Find(t, hd);
+            var task = hd == 0 ? t : Tasks.Find(t, hd);
             if (task == null)
                 return W.I(Codes.BadHandle);
             task.Data["trace"] = mode;
@@ -139,13 +141,13 @@ namespace CicodeSim.Builtins
 
         // ------------------------------------------------------------------ strings
         /// <summary>'@(text)' to its native text (no language database: the native string;
-        /// '^' escapes inside kept as the compiler left them; '@(OK,20,C)' gives 'OK').</summary>
+        /// '^' escapes inside kept as the compiler left them).</summary>
         internal static string LocalText(string s) => World.Display.DisplayLanguage.Translate(s, null);
 
         [Builtin(
             "StrToLocalText",
             Doc = "1192593",
-            Notes = "No local language database is loaded: each @(native) becomes the native text (the runtime's result without a translation); 254 characters at most."
+            Notes = "No local language database is loaded: each @(native, width, justify) becomes the native text in its width; 254 characters at most."
         )]
         private static Value StrToLocalText(SimHost h, CicodeTask t, ArgList a)
         {
@@ -328,26 +330,69 @@ namespace CicodeSim.Builtins
             if (part >= 0 && part <= 5)
                 return W.S(QualityPart(t, q, (int)part));
             if (part == -1 || part == -2)
-            {
-                string general = QualityPart(t, q, 0);
-                string sub = "";
-                if ((q & 0x3C) != 0)
-                {
-                    string s = QualityPart(t, q, 1);
-                    if (s.Length > 0)
-                        sub = " - " + s;
-                }
-                if (part == -2)
-                    return W.S(general + sub);
-                string ovr = (q & 0x10000) != 0 ? " [Override]" : "";
-                string inh = (q & 0x20000) != 0 ? " [Control Inhibit]" : "";
-                return W.S(general + ovr + inh + sub);
-            }
+                return W.S(QualityText(t, q, part == -1));
             W.Raise(t, Codes.InvalidArg);
             return W.Empty;
         }
 
-        /// <summary>A font by handle (-1 = the default font, the first of the table), null when
+        /// <summary>general + ' [Override]' + ' [Control Inhibit]' (the marks) + ' - substatus'.</summary>
+        internal static string QualityText(CicodeTask t, ulong q, bool marks)
+        {
+            string general = QualityPart(t, q, 0);
+            string sub = "";
+            if ((q & 0x3C) != 0)
+            {
+                string s = QualityPart(t, q, 1);
+                if (s.Length > 0)
+                    sub = " - " + s;
+            }
+            if (!marks)
+                return general + sub;
+            string ovr = (q & 0x10000) != 0 ? " [Override]" : "";
+            string inh = (q & 0x20000) != 0 ? " [Control Inhibit]" : "";
+            return general + ovr + inh + sub;
+        }
+
+        /// <summary>A hardware alarm's text: the unit's hardalm.dbf (the System project's), 31
+        /// characters of it; the driver's own bits of the code are left out.</summary>
+        [Builtin(
+            "ErrMsg",
+            Doc = "1130208",
+            Notes = "The hardware alarm's description in the unit's hardalm.dbf, 31 characters at most, '' for a code it lacks; without a unit the help's title."
+        )]
+        private static Value ErrMsg(SimHost h, CicodeTask t, ArgList a)
+        {
+            long code = A.I(a.Get(0));
+            if (h.World == null)
+                return W.S(State.ErrorMessage(code));
+            var rows = h.TableRows("<hardalm>", () =>
+            {
+                var texts = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (_, r) in h.World.Unit.Rows("hardalm.dbf"))
+                {
+                    string no = CitectText.Trim(r.Get("ERROR"));
+                    bool hex = no.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+                    if (
+                        long.TryParse(
+                            hex ? no.Substring(2) : no,
+                            hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None,
+                            CultureInfo.InvariantCulture,
+                            out long n
+                        )
+                    )
+                        texts[n.ToString(CultureInfo.InvariantCulture)] = C.Cut(
+                            CitectText.Trim(r.Get("DESC")),
+                            31
+                        );
+                }
+                return new List<Dictionary<string, string>> { texts };
+            });
+            return W.S(
+                rows[0].TryGetValue((code & 0xFFF).ToString(CultureInfo.InvariantCulture), out var s) ? s : ""
+            );
+        }
+
+        /// <summary>A font by handle (-1 = the default font), null when
         /// there is none.</summary>
         private static World.Display.FontInfo? FontOf(SimHost h, long handle)
         {
@@ -360,13 +405,22 @@ namespace CicodeSim.Builtins
         [Builtin(
             "StrCalcWidth",
             Doc = "1192568",
-            Notes = "The width GDI's GetTextExtentPoint32 gives the text in the font (-1 = the default font, the first of the font table; World.Display.TextMeasure: the face, height and style of the font table entry, 96 dpi). No font: 8 pixels a character (guess)."
+            Errors = "274 a font handle below -1 (raised, 0)",
+            Notes = "The width GDI's GetTextExtentPoint32 gives the text in the font (-1 = the font DefaultFont; World.Display.TextMeasure: the face, height and style of the font table entry, 96 dpi). No font: 8 pixels a character (guess)."
         )]
-        private static Value StrCalcWidth(SimHost h, CicodeTask t, ArgList a) =>
-            W.I(World.Display.TextMeasure.Width(FontOf(h, a.Count > 1 ? A.I(a.Get(1)) : -1), A.S(a.Get(0))));
+        private static Value StrCalcWidth(SimHost h, CicodeTask t, ArgList a)
+        {
+            long font = a.Count > 1 ? A.I(a.Get(1)) : -1;
+            if (font < -1)
+            {
+                W.Raise(t, Codes.InvalidArg);
+                return W.I(0);
+            }
+            return W.I(World.Display.TextMeasure.Width(FontOf(h, font), A.S(a.Get(0))));
+        }
 
         /// <summary>StrTruncFont's rule: iLength -1 (or none) the whole text; mode 2 characters;
-        /// modes 0 / 1 pixels in the font (1 ends a cut text in '...').</summary>
+        /// modes 0 / 1 pixels in the font (1 ends a cut text in '...'), any other mode characters.</summary>
         private static Value Trunc(World.Display.FontInfo? font, ArgList a)
         {
             string s = A.S(a.Get(0));
@@ -374,7 +428,7 @@ namespace CicodeSim.Builtins
             long mode = a.Count > 3 && !a[3].IsNothing ? A.I(a.Get(3)) : 0;
             if (len < 0)
                 return W.S(s);
-            if (mode == 2)
+            if (mode != 0 && mode != 1)
                 return W.S(s.Length > len ? s.Substring(0, (int)len) : s);
             return W.S(World.Display.TextMeasure.Fit(font, s, len, mode == 1));
         }
@@ -382,7 +436,7 @@ namespace CicodeSim.Builtins
         [Builtin(
             "StrTruncFont",
             Doc = "1192599",
-            Notes = "iLength -1 = the whole text; mode 2 cuts to iLength characters; modes 0 / 1 to the longest start no wider than iLength pixels in the named font (World.Display.TextMeasure: GDI measures; a font not in the table = the default font), mode 1 with '...' at the end within the width (guess: DT_END_ELLIPSIS)."
+            Notes = "iLength -1 = the whole text; modes other than 0 / 1 cut to iLength characters; modes 0 / 1 to the longest start no wider than iLength pixels in the named font (World.Display.TextMeasure: GDI measures; a font not in the table = the default font), mode 1 with '...' at the end within the width (guess: DT_END_ELLIPSIS)."
         )]
         private static Value StrTruncFont(SimHost h, CicodeTask t, ArgList a)
         {

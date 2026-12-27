@@ -157,6 +157,8 @@ namespace CicodeSim.Compiler.Syntax
                 case Assoc a:
                     S(sb, a.Name);
                     S(sb, a.Suffix);
+                    if (a.Indices != null)
+                        kids.AddRange(a.Indices);
                     break;
                 case Range r:
                     kids.Add(r.Operand);
@@ -165,9 +167,6 @@ namespace CicodeSim.Compiler.Syntax
                     break;
                 case CiVBA v:
                     S(sb, v.Text);
-                    break;
-                case GenieParam g:
-                    S(sb, g.Name);
                     break;
                 case Empty _:
                     break;

@@ -27,7 +27,15 @@ namespace CicodeSim.Compiler.Semantics
         /// <summary>The resolver's messages the compiler does not report in a file with an
         /// earlier-pass error: tag not defined, possible missing operand, value of a void function,
         /// unknown function and missing RETURN value.</summary>
-        public static readonly HashSet<int> LateCodes = new HashSet<int> { 1007, 1021, 1023, 2031, 2037 };
+        public static readonly HashSet<int> LateCodes = new HashSet<int>
+        {
+            1007,
+            1011,
+            1021,
+            1023,
+            2031,
+            2037,
+        };
 
         /// <summary>Resolver errors that behave like syntax errors: a file with one reports none of
         /// its LateCodes (fix_builtins review v02).</summary>
@@ -35,6 +43,7 @@ namespace CicodeSim.Compiler.Semantics
         {
             2001,
             2008,
+            2016,
             2019,
             2022,
             2027,
@@ -69,8 +78,16 @@ namespace CicodeSim.Compiler.Semantics
 
         internal bool FileBad => _fileBad;
 
-        public Resolver(CompileUnit unit, SourceFile f, int index, bool fileBad = false)
+        public Resolver(
+            CompileUnit unit,
+            SourceFile f,
+            int index,
+            bool fileBad = false,
+            bool field = false,
+            bool late = false
+        )
         {
+            _field = field;
             _unit = unit;
             _f = f;
             _index = index;
@@ -100,7 +117,7 @@ namespace CicodeSim.Compiler.Semantics
             _syntaxErrs.Sort();
             // a file with a lexer or parser error: the compiler reports none of its W1007, W1021,
             // W1023, unknown-function E2031 or E2037, before the error as well as after it
-            _fileBad = fileBad || anyErr;
+            _fileBad = fileBad || (anyErr && !late);
             // the declaration pass's own errors of the file (E2021 ...): the messages above stay,
             // none of the late ones after them (fix_diagA s10; rev_providers n02 / n05; inc q7_10)
             int declStop = -1;
@@ -115,7 +132,8 @@ namespace CicodeSim.Compiler.Semantics
         }
 
         /// <summary>A page field: an empty local scope; <paramref name="vars"/> = module
-        /// variables the field sees (a report's variables).</summary>
+        /// variables the field sees (a report's variables). It sees no variable of the Cicode files:
+        /// such a name is a tag there.</summary>
         public void BeginField(IReadOnlyDictionary<string, VarRef>? vars = null)
         {
             _scope = new Scope();
@@ -140,11 +158,6 @@ namespace CicodeSim.Compiler.Semantics
 
         private void ErrAt(int code, int pos, string ctx = "", int seq = -1)
         {
-            if (_mute)
-            {
-                _muted |= new Diagnostic(code).IsError;
-                return;
-            }
             if (_labelPos >= 0)
                 (pos, seq) = (_labelPos, -1);
             // the compiler never reports one code twice at the same token
@@ -154,6 +167,7 @@ namespace CicodeSim.Compiler.Semantics
                 return;
             if (seq >= 0 && !_seen.Add((code, pos, seq)))
                 return;
+            _early |= EarlyErrors.Contains(code);
             var (line, col) = _lines != null ? _lines.LineCol(pos) : (0, 0);
             _out.Add(new Diagnostic(code, _f.Path, line, col, ctx, _f.Project.Name, pos, seq));
         }
@@ -182,7 +196,7 @@ namespace CicodeSim.Compiler.Semantics
                 return v;
             if (_modVisible.TryGetValue(key, out v))
                 return v;
-            if (_unit.Globals.TryGetValue(key, out v))
+            if (!_field && _unit.Globals.TryGetValue(key, out v))
                 return v;
             return _unit.Locvars.TryGetValue(key, out v) ? v : null;
         }
@@ -241,10 +255,8 @@ namespace CicodeSim.Compiler.Semantics
                 {
                     // IFDEF(tag, a, b) is compiled as the text it picks: a call there leaves no value
                     // (Example EquipObject buttons), anything else W1021 ('IFDEF(1, 1,
-                    // 1);', builtins_editor g ok_13). The picked text itself is not checked here.
+                    // 1);', builtins_editor g ok_13).
                     intr.Ty = ResolveLabel(intr, true);
-                    if (!_fileBad && !IsCallText(_unit.LabelText(intr, _f.Name, out _)))
-                        ErrAt(1021, es.EndPos);
                     return;
                 }
                 int t = Expression(es.Expr, true);
@@ -324,16 +336,15 @@ namespace CicodeSim.Compiler.Semantics
         }
 
         // what a compiler label stands for has no place of its own in the source: its messages come
-        // at the label, those of an IFDEF branch are only noted (the compiler's are not modelled)
+        // at the label
         private int _labelPos = -1;
-        private bool _mute,
-            _muted;
+        private bool _early; // one of the EarlyErrors was found
+        private readonly bool _field; // a page field's text
 
         /// <summary>Reads a compiler label's text where it is used, so it sees the function's own
-        /// variables; its type (ANY for an IFDEF branch).</summary>
+        /// variables; its type.</summary>
         private int ResolveLabel(Intrinsic it, bool statement)
         {
-            bool pick = CompileUnit.IfdefCodes.Contains(it.Code);
             string text = _unit.LabelText(it, _f.Name, out int error);
             it.Value = null;
             it.Body = null;
@@ -342,10 +353,8 @@ namespace CicodeSim.Compiler.Semantics
                 ErrAt(error, it.Pos, it.Label);
                 return ANY;
             }
-            var (at, mute, muted) = (_labelPos, _mute, _muted);
+            int at = _labelPos;
             _labelPos = at >= 0 ? at : it.Pos;
-            _mute |= pick;
-            _muted = false;
             var known = new List<string>(_unit.GlobalOrder);
             if (_scope != null)
                 known.AddRange(_scope.Vars.Keys);
@@ -359,6 +368,7 @@ namespace CicodeSim.Compiler.Semantics
             )
             {
                 Callbacks = _unit.CallbackArgs(),
+                InFunction = !_field,
             };
             int type = ANY;
             var body = statement ? p.ParseCommandField() : null;
@@ -374,36 +384,13 @@ namespace CicodeSim.Compiler.Semantics
                 Block(body);
             else
                 type = Expression(value!);
-            if (error == 0 && !_muted)
+            if (error == 0)
             {
                 it.Value = value;
                 it.Body = body;
             }
-            (_labelPos, _mute, _muted) = (at, mute, muted || _muted);
-            return pick ? ANY : type;
-        }
-
-        /// <summary>The text (an IFDEF branch) read as statements leaves no value: calls,
-        /// assignments (the Include label 'Toggle(x)' is an assignment), nothing at all; a bare
-        /// value does.</summary>
-        private bool IsCallText(string text)
-        {
-            if (text.Length == 0)
-                return true;
-            List<Stmt> stmts;
-            try
-            {
-                var p = new Parser(Lexer.Tokenize(text, _unit.Labels, "", "ci", "", _unit.TagStartDigit));
-                stmts = p.ParseBlock(false);
-            }
-            catch (Exception)
-            {
-                return true; // a broken branch: the compiler's own message is not modelled
-            }
-            foreach (var s in stmts)
-                if (s is ExprStmt es && !(es.Expr is Call))
-                    return false;
-            return true;
+            _labelPos = at;
+            return type;
         }
 
         private void LocalDeclStmt(LocalDecl s)
@@ -427,6 +414,13 @@ namespace CicodeSim.Compiler.Semantics
         {
             int t = Expression(s.Value);
             int tt = Target(s.Target);
+            if (
+                s.Target is Name nm
+                && nm.Dotted
+                && nm.Ref is TagRefName
+                && (tt == QUALITY || tt == TIMESTAMP)
+            )
+                ErrEnd(2003, nm, nm.Text); // 'Tag.Q = ', 'Tag.VT = '
             Convertible(t, tt, s.Value);
         }
 
@@ -435,12 +429,12 @@ namespace CicodeSim.Compiler.Semantics
             if (e is Index ix)
             {
                 foreach (var i in ix.Indices)
-                    Expression(i);
-                int tt = NameRef(ix.Base, asTarget: true);
+                    Convertible(Expression(i), INT, i);
+                int tt = NameRef(ix.Base, ix, asTarget: true);
                 ix.Ty = tt;
                 return tt;
             }
-            if (e is Assoc || e is GenieParam)
+            if (e is Assoc)
                 return ANY; // a page field's '?Tag? = ...'
             return NameRef((Name)e, asTarget: true);
         }
@@ -448,10 +442,12 @@ namespace CicodeSim.Compiler.Semantics
         private void Condition(Expr c)
         {
             int t = Expression(c);
-            if (t == STRING || t == OBJECT || t == TIMESTAMP || t == QUALITY)
-                ErrEnd(2027, c);
-            else if (t == VOID)
-                ErrEnd(2024, c);
+            if (t != STRING && !IsStrict(t) && t != VOID)
+                return;
+            bool early = _early;
+            ErrEnd(2027, c);
+            if (t == VOID)
+                _early = early; // the E2031 of an unknown function stays
         }
 
         private void ForStmt(For s)
@@ -482,6 +478,8 @@ namespace CicodeSim.Compiler.Semantics
                 // (a STRING variable: E2027 only, fix_diagB f07, syntax b21)
                 if (v != null && IsStrict(v.Type) && !Comparable(v.Type, t2))
                     ErrEnd(2024, s.Stop);
+                else if (v != null && IsNum(v.Type))
+                    Convertible(t2, v.Type, s.Stop);
             }
             Block(s.Body);
         }
@@ -521,12 +519,18 @@ namespace CicodeSim.Compiler.Semantics
             return a == b && a != VOID;
         }
 
+        /// <summary>A name no tag has, or an association without a type: an INT to an operator, but it
+        /// converts to every type.</summary>
+        private static bool UndefinedTag(Expr e) =>
+            (e is Assoc a && Codegen.FunctionGen.AssocType(a) < 0)
+            || (e is Index ix ? ix.Base.Ref : (e as Name)?.Ref) is TagRefName r && !r.Defined;
+
         /// <summary>Assignment / argument / return conversions: INT, REAL and
         /// STRING convert to each other; OBJECT, TIMESTAMP and QUALITY only to themselves (OBJECT
         /// also to INT, REAL and STRING: semantics l04, builtins_editor b07); a void value never.</summary>
         private void Convertible(int src, int dst, Expr node)
         {
-            if (src == ANY || dst == ANY)
+            if (src == ANY || dst == ANY || UndefinedTag(node))
                 return;
             if (src == VOID)
             {
@@ -587,12 +591,19 @@ namespace CicodeSim.Compiler.Semantics
                     return SpineExpr(f);
                 case Index ix:
                     foreach (var i in ix.Indices)
-                        Expression(i);
-                    return NameRef(ix.Base, indexed: true);
+                        Convertible(Expression(i), INT, i);
+                    return NameRef(ix.Base, ix);
                 case Range r:
                     return SpineExpr(r);
-                case Assoc _:
-                case GenieParam _:
+                case Assoc a:
+                {
+                    foreach (var i in a.Indices ?? new List<Expr>())
+                        Convertible(Expression(i), INT, i);
+                    if (a.Indices?.Count > 1)
+                        ErrEnd(2016, a);
+                    int t = Codegen.FunctionGen.AssocType(a);
+                    return t < 0 ? INT : t;
+                }
                 case CiVBA _:
                     return ANY; // page-field operands whose value comes at run time
                 case Intrinsic it:
@@ -673,29 +684,31 @@ namespace CicodeSim.Compiler.Semantics
                     return STRING;
                 if (IsNum(a) && IsNum(b))
                     return a == INT && b == INT ? INT : REAL;
-                if (a == TIMESTAMP && b == TIMESTAMP)
-                    return TIMESTAMP;
+                if ((b == STRING && IsStrict(a)) || (a == STRING && b == OBJECT))
+                    return STRING; // the value's text ('q + "x"'; not '"x" + q')
                 ErrEnd(2024, e);
                 return ANY;
             }
             if (op == "-" || op == "*" || op == "/" || op == "MOD")
             {
-                if (a == STRING || b == STRING || a == OBJECT || a == QUALITY || b == OBJECT || b == QUALITY)
+                if (a == STRING || b == STRING || IsStrict(a) || IsStrict(b))
                 {
                     ErrEnd(2024, e);
                     return ANY;
                 }
                 if (a == ANY || b == ANY)
                     return ANY;
-                if (a == TIMESTAMP || b == TIMESTAMP)
-                    return TIMESTAMP;
                 return a == INT && b == INT ? INT : REAL;
             }
             if (op == "<" || op == "<=" || op == ">" || op == ">=" || op == "=" || op == "<>")
             {
-                if (!Comparable(a, b))
-                    ErrEnd(2024, e);
-                else if (a == QUALITY && op != "=" && op != "<>")
+                bool equality = op == "=" || op == "<>";
+                bool ok =
+                    (a == STRING && IsStrict(b))
+                    || (b == STRING && IsStrict(a)) // as texts
+                    || (equality && ((a == QUALITY && b == TIMESTAMP) || (a == TIMESTAMP && b == QUALITY)))
+                    || (Comparable(a, b) && !(a == OBJECT && b == OBJECT) && (equality || a != QUALITY));
+                if (!ok)
                     ErrEnd(2024, e);
                 return INT;
             }
@@ -749,7 +762,7 @@ namespace CicodeSim.Compiler.Semantics
             return ANY; // VARIANT, FUNCTION, VARARG and unknown words
         }
 
-        private int NameRef(Name e, bool asTarget = false, bool indexed = false)
+        private int NameRef(Name e, Index? index = null, bool asTarget = false, bool wholeArray = false)
         {
             string name = e.Text;
             bool dotted = name.IndexOf('.') >= 0;
@@ -762,8 +775,11 @@ namespace CicodeSim.Compiler.Semantics
                     Err(2041, e, name); // 'i.Value' on a variable (i08)
                     return ANY;
                 }
-                if (indexed && v.Dims.Count == 0)
-                    Err(2041, e, name); // '[ ]' on a scalar (o27)
+                int count = index?.Indices.Count ?? 0;
+                if (count > 0 && v.Dims.Count == 0 && v.Kind != "module" && v.Kind != "global")
+                    Err(2041, e, name); // '[ ]' on a local or a parameter
+                else if (v.Dims.Count > 0 ? count != v.Dims.Count && !wholeArray : count > 1)
+                    ErrEnd(2016, index ?? (Expr)e, name); // an array takes all its indexes
                 e.Ref = v;
                 return v.Type;
             }
@@ -794,8 +810,10 @@ namespace CicodeSim.Compiler.Semantics
                     return Norm(b.Result);
                 }
             }
+            if (index != null && index.Indices.Count > 1)
+                ErrEnd(2016, index, name);
             var (defined, t) = _unit.TagDefined(name);
-            if (dotted)
+            if (dotted && !defined)
             {
                 // tag items: .Q is QUALITY, .T / .VT / .QT TIMESTAMP
                 string item = CitectText.Lower(name.Substring(name.LastIndexOf('.') + 1));
@@ -805,12 +823,18 @@ namespace CicodeSim.Compiler.Semantics
                     t = TIMESTAMP;
             }
             e.Ref = new TagRefName(name, defined, t);
+            if (!defined && asTarget && (t == QUALITY || t == TIMESTAMP))
+            {
+                ErrEnd(4011, e, name); // 'NoTag.VT = ': the only message
+                return ANY;
+            }
             if (!defined)
             {
                 // an undefined tag is numeric to the compiler: '"x" + ZzTag' is E2024
                 // (r2_grammar g09_picture_eu_next_line)
-                if (!_fileBad)
-                    Err(1007, e, name);
+                int code = _fileBad ? 0 : _unit.UndefinedCode(name);
+                if (code != 0)
+                    Err(code, e, name);
                 return t == QUALITY || t == TIMESTAMP ? t : INT;
             }
             return t;
@@ -1023,7 +1047,8 @@ namespace CicodeSim.Compiler.Semantics
                 Expression(a);
                 return;
             }
-            int t = Expression(a);
+            int t = a is Name whole ? NameRef(whole, wholeArray: true) : Expression(a);
+            a.Ty = t;
             if (want != ANY && t != ANY && t != want)
                 ErrEnd(2024, a);
         }
@@ -1037,14 +1062,7 @@ namespace CicodeSim.Compiler.Semantics
             r.Run();
             if (r._fileBad)
                 return;
-            bool early = false;
-            for (int i = n0; i < f.Pass2.Count; i++)
-                if (EarlyErrors.Contains(f.Pass2[i].Code))
-                {
-                    early = true;
-                    break;
-                }
-            if (early)
+            if (r._early)
             {
                 f.Pass2.RemoveRange(n0, f.Pass2.Count - n0);
                 new Resolver(unit, f, index, true).Run();

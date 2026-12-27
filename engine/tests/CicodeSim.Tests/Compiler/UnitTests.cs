@@ -384,6 +384,91 @@ namespace CicodeSim.Tests.Compiler
             Assert.Equal(new[] { "E2019", "W1004" }, View(u)); // sem q05
         }
 
+        /// <summary>The first message CtCmp32 gives a statement ('' = none).</summary>
+        [Theory]
+        // an array takes all its indexes; a scalar module variable may have one, a local not
+        [InlineData("i = a1;", "E2016")]
+        [InlineData("i = a1[1][2];", "E2016")]
+        [InlineData("s = a2[1];", "E2016")]
+        [InlineData("a1 = 1;", "E2016")]
+        [InlineData("s = a2[1][2];", "")]
+        [InlineData("i = Num[0][1];", "E2016")]
+        [InlineData("i = m[1];", "")]
+        [InlineData("i = i[1];", "E2041")]
+        [InlineData("i = a1[t];", "E2024")]
+        [InlineData("a1[t] = 1;", "E2024")]
+        [InlineData("i = a1[1.5];", "")]
+        // OBJECT, TIMESTAMP and QUALITY with a STRING, and with each other
+        [InlineData("s = q + \"a\";", "")]
+        [InlineData("s = \"a\" + q;", "E2024")]
+        [InlineData("s = \"a\" + o;", "")]
+        [InlineData("i = t = \"a\";", "")]
+        [InlineData("i = \"a\" < o;", "")]
+        [InlineData("i = q = t;", "")]
+        [InlineData("i = q < t;", "E2024")]
+        [InlineData("i = o = o;", "E2024")]
+        [InlineData("t = t + t;", "E2024")]
+        [InlineData("t = t - 1;", "E2024")]
+        [InlineData("FOR i = 1 TO t DO END", "E2024")]
+        [InlineData("IF Nothing() THEN END", "E2027")]
+        // a tag's elements and items
+        [InlineData("s = Txt.V + \"a\";", "")]
+        [InlineData("s = Num.V + \"a\";", "E2024")]
+        [InlineData("s = Txt.Status + \"a\";", "E2024")]
+        [InlineData("t = Txt.Status.VT;", "")]
+        [InlineData("t = Txt.Status;", "E2024")]
+        [InlineData("i = Txt.Nope;", "W1007")]
+        [InlineData("i = Txt.V.V;", "W1007")]
+        [InlineData("i = Lv.Status;", "")]
+        [InlineData("i = Alm.On;", "")]
+        [InlineData("i = Num.On;", "")]
+        [InlineData("i = Pump.Run.Status;", "")]
+        [InlineData("i = Pump.Run.Nope;", "W1007")]
+        [InlineData("i = Num. V;", "")]
+        [InlineData("i = Num .V;", "E2041")]
+        [InlineData("Num.VT = t;", "E2003")]
+        [InlineData("Num.Q = q;", "E2003")]
+        [InlineData("Num.V = 1;", "")]
+        // an unknown tag is a number, and converts to every type
+        [InlineData("q = Nope;", "W1007")]
+        [InlineData("s = Nope + \"a\";", "W1007 E2024")]
+        // '@(' needs its ')' or a ','
+        [InlineData("s = \"@(a\";", "E2011")]
+        [InlineData("s = \"@(a^)\";", "E2011")]
+        [InlineData("s = \"@(a)@(b\";", "E2011")]
+        [InlineData("s = \"@(a,20\";", "")]
+        [InlineData("s = \"(@\";", "")]
+        public void StatementsAsTheCompilerJudgesThem(string statement, string want)
+        {
+            var u = Unit(
+                (
+                    "Main",
+                    Proj(
+                        Files(
+                            (
+                                "main.ci",
+                                "INT a1[5];\nSTRING a2[3][4];\nINT m;\nFUNCTION Nothing()\nEND\nFUNCTION P()\n"
+                                    + "\tINT i; STRING s; TIMESTAMP t; QUALITY q; OBJECT o;\n\t"
+                                    + statement
+                                    + "\nEND\n"
+                            )
+                        ),
+                        locvars: new[] { ("Lv", "INT") },
+                        tags: new Dictionary<string, int>
+                        {
+                            ["num"] = Types.Long,
+                            ["txt"] = Types.String,
+                            [".pump.run"] = Types.Long,
+                            ["!alm"] = Ast.Any,
+                            ["!num"] = Ast.Any, // an alarm of the tag's name
+                        }
+                    )
+                )
+            );
+            string got = string.Join(" ", View(u).Take(want.IndexOf(' ') > 0 ? 2 : 1));
+            Assert.Equal(want, got);
+        }
+
         [Fact]
         public void TypeErrorsAndMissingReturn()
         {
@@ -753,8 +838,10 @@ namespace CicodeSim.Tests.Compiler
             Assert.Equal(new[] { "E2083", "E2024", "E2083", "E2024", "E2083", "E2024" }, View(v));
             // page values: Binary and Range, Format and Range
             var f = FieldUnit();
-            Assert.Empty(Field(f, "ZzTag" + string.Concat(Enumerable.Repeat(" * ZzTag^(0,100)", n))));
-            Assert.Empty(Field(f, "ZzTag" + string.Concat(Enumerable.Repeat(":1^(0,100)", n))));
+            Assert.Empty(
+                Field(f, "ZzTag" + string.Concat(Enumerable.Repeat(" * ZzTag^(0,100)", n)), "range")
+            );
+            Assert.Empty(Field(f, "ZzTag" + string.Concat(Enumerable.Repeat(":1^(0,100)", n)), "range"));
             var res = f.CompileField(
                 "ZzTag" + string.Concat(Enumerable.Repeat(" * ZzTag^(0,100)", n)),
                 "expression",
@@ -780,7 +867,7 @@ namespace CicodeSim.Tests.Compiler
                     Proj(
                         Files(("main.ci", src)),
                         labels: new[] { ("IFDEF(sTag,sTrue,sFalse)", "$9") },
-                        tags: new Dictionary<string, int> { ["zztag"] = Types.Real, ["!zzalarm"] = -1 }
+                        tags: new Dictionary<string, int> { ["zztag"] = Types.Real, ["!zzalarm"] = 2 }
                     )
                 )
             );
@@ -791,29 +878,109 @@ namespace CicodeSim.Tests.Compiler
                 .Diagnostics.Select(d => d.Name)
                 .ToList();
 
+        [Theory]
+        // an expression ends at its first syntax error; the messages before it stay
+        [InlineData("1 2", "E2023")]
+        [InlineData("1;", "E2023")]
+        [InlineData("ZzTag:0##", "E2023")]
+        [InlineData("Nope ZzTag", "W1007 E2023")]
+        [InlineData("ZzTag.", "E2020")]
+        [InlineData("= 1", "E2041")]
+        [InlineData("IF 1 THEN", "E2041")]
+        [InlineData("??", "E2041")]
+        // associations: a number to the operators unless a type says otherwise
+        [InlineData("?a?[1]", "")]
+        [InlineData("?a?.b[1]", "")]
+        [InlineData("?a?[1][2]", "E2016")]
+        [InlineData("?a?[Nope]", "W1007")]
+        [InlineData("?a? + 1", "")]
+        [InlineData("?a? + \"x\"", "E2024")]
+        [InlineData("?a? = \"x\"", "E2024")]
+        [InlineData("?INT a? + \"x\"", "E2024")]
+        [InlineData("?STRING a? + \"x\"", "")]
+        [InlineData("?STRING a? + 1", "E2024")]
+        [InlineData("NOT ?STRING a?", "E2024")]
+        [InlineData("?STRING a?.Status + \"x\"", "E2024")]
+        [InlineData("?a?.Q", "E2024")]
+        [InlineData("?a?.VT", "E2024")]
+        // IFDEF: the picked text without its quotes, judged like any other
+        [InlineData("IFDEF(\"Nope\",,\"0\") + 1", "")]
+        [InlineData("IFDEF(\"Nope\",,\"0\") + \"a\"", "E2024")]
+        [InlineData("IFDEF(Nope,,Nope2)", "W1007")]
+        [InlineData("IFDEF(ZzTag,1,Nope)", "")]
+        [InlineData("IFDEF(ZzTag.V,1,Nope)", "W1007")]
+        [InlineData("IFDEF(ZzTag[0],1,Nope)", "")]
+        [InlineData("IFDEF(Nope,1,)", "E2057")]
+        [InlineData("IFDEF(Nope,1, )", "W1007")] // (an empty argument is the tag, "" is nothing)
+        [InlineData("IFDEF(Nope,1,\"\")", "")]
+        [InlineData("IFDEF(ZzTag,\"\",1)", "")]
+        [InlineData("1 + IFDEF(Nope,1,\"\")", "E2041")]
+        // a range is one of a movement, a size, a level or a text; whatever its value is
+        [InlineData("ZzTag^(0,100)", "E2020")]
+        [InlineData("ZzTag^(0,100)", "E2020", "command")]
+        [InlineData("ZzTag^(0,100)", "", "range")]
+        [InlineData("ZzTag^(0,100)", "", "display")]
+        [InlineData("(ZzTag)^(-1,1.5)", "", "range")]
+        [InlineData("\"a\"^(0,100)", "", "range")]
+        [InlineData("ZzTag + 1^(0,100) > 2", "", "range")]
+        [InlineData("Nope^(0,100)", "W1007", "range")]
+        [InlineData("ZzTag^5", "E2019", "range")]
+        [InlineData("ZzTag^(0,)", "E2041", "range")]
+        [InlineData("ZzTag^(0,ZzTag)", "E2041", "range")]
+        [InlineData("ZzTag^(0,100", "E2011", "range")]
+        // a genie's input nothing filled in
+        [InlineData("%a%", "E2041")]
+        [InlineData("%a%.b", "E2041")]
+        [InlineData("a_%b%", "W1007 E2023")]
+        [InlineData("\"%a%\"", "")]
+        [InlineData("Nope.VT = 1", "F4011", "command")]
+        // an alarm's properties: numbers and texts, those of its kind
+        [InlineData("ZzAlarm.High + 1", "")]
+        [InlineData("ZzAlarm.High + \"a\"", "E2024")]
+        [InlineData("ZzAlarm.Name + \"a\"", "")]
+        [InlineData("ZzAlarm.Name + 1", "E2024")]
+        [InlineData("ZzAlarm.On.V", "")]
+        [InlineData("ZzAlarm.Delay", "W1007")] // (an analog alarm has none)
+        [InlineData("ZzAlarm.On.Nope", "W1007")]
+        [InlineData("ZzAlarm.Item", "W1007")]
+        [InlineData("Nope.On", "W1011")] // a property of an alarm that may come later
+        [InlineData("Nope.On.V", "")]
+        // a text shows a timestamp or quality as well
+        [InlineData("?a?.VT", "", "display")]
+        [InlineData("ZzTag.Q", "", "display")]
+        [InlineData("ZzTag.Q", "E2024")]
+        [InlineData("RETURN", "E2039", "command")]
+        [InlineData("ZzTag = 1; RETURN;", "E2039", "command")]
+        [InlineData("IFDEF(ZzTag,Pub(1),)", "E2057 E2041", "command")]
+        [InlineData("IFDEF(ZzTag,Pub(1), )", "", "command")]
+        public void FieldsAsTheCompilerJudgesThem(string field, string want, string kind = "expression") =>
+            Assert.Equal(want, string.Join(" ", Field(FieldUnit(), field, kind)));
+
         [Fact]
         public void PageFieldsSeeTheUnitLikeTheCompiler()
         {
             // what CtCmp32 reports for page fields (Example / Test errlog.DBF): an unknown tag W1007,
             // an unknown function E2031 + E2024 where its value is used
             var u = FieldUnit();
-            Assert.Empty(Field(u, "ZzTag > 1 AND gVal = 1"));
+            Assert.Empty(Field(u, "ZzTag > 1 AND ZzTag < 2"));
+            Assert.Equal(new[] { "W1007" }, Field(u, "gVal")); // no variable of a Cicode file is seen
             Assert.Empty(Field(u, "Pub(1) + 2"));
             Assert.Equal(new[] { "W1007" }, Field(u, "NoSuchTag = 0"));
-            Assert.Equal(new[] { "W1007" }, Field(u, "mVal")); // a MODULE variable is file-local
+            Assert.Equal(new[] { "W1007" }, Field(u, "mVal"));
             Assert.Equal(new[] { "E2031", "E2024" }, Field(u, "Priv()")); // so is a PRIVATE function
             Assert.Equal(new[] { "E2031", "E2024" }, Field(u, "MarkIsActive(\"x\")"));
-            Assert.Equal(new[] { "W1007" }, Field(u, "(NoSuchTag)^(0.0,100)")); // a range keeps its operand checked
+            Assert.Equal(new[] { "W1007" }, Field(u, "(NoSuchTag)^(0.0,100)", "range")); // a range keeps its operand checked
             Assert.Empty(Field(u, "ZzAlarm.On")); // an alarm tag's field (tsana.DBF)
             Assert.Equal(new[] { "W1007" }, Field(u, "ZzAlarm"));
             Assert.Equal(new[] { "W1007", "E2031", "E2024" }, Field(u, "X = GetSum(\"a\", 1);", "command"));
             Assert.Empty(Field(u, "?Tag? = 1; ?Tag?.Field = ZzTag", "command"));
+            Assert.Empty(Field(u, "?Tag?[1] = 1; ?Tag?.b[1] = ZzTag", "command"));
             Assert.Empty(Field(u, "CiVBA\r\nCiVBA_AN545.Value = Temperature", "command"));
             Assert.Empty(Field(u, "IFDEF(ZzTag, Pub(1), Pub(2))", "command"));
             // the picked text decides the W1021 (builtins_editor g ok_13 'IFDEF(1, 1, 1);')
             Assert.Equal(new[] { "W1021" }, Field(u, "IFDEF(NoSuchTag, Pub(1), 5)", "command"));
             Assert.Equal(new[] { "W1021" }, Field(u, "IFDEF(ZzTag, , Pub(1))", "command")); // the tag's value
-            Assert.Empty(Field(u, "IFDEF(ZzTag, gVal = 2, 5)", "command"));
+            Assert.Empty(Field(u, "IFDEF(ZzTag, ZzTag = 2, 5)", "command"));
             Assert.Equal(new[] { "W1021" }, Field(u, "Pub(1); 5", "command"));
             var res = u.CompileField("ZzTag * 2", "expression", "Main");
             Assert.Equal(Types.Real, ((Expr)res.Node!).Ty);

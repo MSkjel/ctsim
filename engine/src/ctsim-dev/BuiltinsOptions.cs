@@ -17,6 +17,9 @@ namespace CicodeSim.Host
         /// (default: in memory, nothing written to any disk).</summary>
         public SandboxOptions? Sandbox;
 
+        /// <summary>--locale windows: this computer's date and time formats, as ctsim serve has them.</summary>
+        public bool WindowsLocale;
+
         public static BuiltinsOptions Take(List<string> args)
         {
             var o = new BuiltinsOptions();
@@ -32,6 +35,10 @@ namespace CicodeSim.Host
                 o.Zone = string.Equals(tz, "UTC", StringComparison.OrdinalIgnoreCase)
                     ? TimeZoneInfo.Utc
                     : TimeZoneInfo.FindSystemTimeZoneById(tz);
+            string? lc = VmCommands.TakeOption(args, "--locale");
+            if (lc != null && !string.Equals(lc, "windows", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("--locale windows");
+            o.WindowsLocale = lc != null;
             string? sb = VmCommands.TakeOption(args, "--sandbox");
             if (sb != null)
                 o.Sandbox =
@@ -52,11 +59,14 @@ namespace CicodeSim.Host
             var host = WorldBuiltins.HostOf(run.Vm.Builtins);
             if (host != null && Zone != null)
                 host.TimeZone = Zone;
+            if (host != null && WindowsLocale)
+                host.Locale = TimeLocale.OfWindows();
             if (host != null && Sandbox != null)
                 host.UseSandbox(Sandbox);
         }
 
-        public const string Usage = "[--builtins world|default] [--tz zone] [--sandbox memory|folder|dir]";
+        public const string Usage =
+            "[--builtins world|default] [--tz zone] [--locale windows] [--sandbox memory|folder|dir]";
     }
 
     /// <summary>ctsim-dev builtins-behaviour [--out file] [--check file]: builtins/behaviour.json from

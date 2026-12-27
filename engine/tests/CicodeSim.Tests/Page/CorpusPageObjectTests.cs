@@ -30,29 +30,30 @@ namespace CicodeSim.Tests.Page
                 Assert.NotNull(r.State.Objects[an].Trend);
             Assert.Equal(0, PageObjectTests.Call(a, "TrnSetPen", 1385, 1, tag).v.I);
             double t0 = a.World.Clock.Now();
+            double top = tags.Find(tag)!.CheckRange().hi; // (no more than its range comes through)
             for (int i = 0; i <= 15; i++)
             {
-                tags.Set(tag, 5.0 * i);
+                tags.Set(tag, top * i / 15);
                 a.RunFor(1.0);
             }
             var tr = r.State.Objects[1385].Trend!;
             Assert.Equal(1.0, tr.Period); // SAMPLEPER 00:00:01
             var p = Assert.Single(tr.Pens);
             Assert.Equal(tag, p.Tag);
-            // the samples follow the ramp (the value set at second i after t0: 5 i), one a second
+            // the samples follow the ramp (the value set at second i after t0), one a second
             // back from the newest; none before the ramp started
             int n = p.Values.Length;
             Assert.Equal(100, n);
             for (int k = 0; k < 20; k++)
             {
                 double at = p.End - k;
-                double? want = at < t0 ? (double?)null : Math.Min(75.0, 5.0 * Math.Floor(at - t0 + 1e-9));
+                double? want = at < t0 ? (double?)null : top * Math.Min(15, Math.Floor(at - t0 + 1e-9)) / 15;
                 if (want != null)
-                    Assert.Equal(want, p.Values[n - 1 - k]);
+                    Assert.Equal(want.Value, p.Values[n - 1 - k]!.Value, 4);
             }
-            Assert.Equal(75.0, p.Values[n - 1]);
+            Assert.Equal(top, p.Values[n - 1]!.Value, 4);
             Assert.Equal(tag, PageObjectTests.S(PageObjectTests.Call(a, "TrnGetPen", 1385, 1, 0).v));
-            Assert.Equal(75.0, PageObjectTests.Call(a, "TrnGetBufValue", 1385, 1, 0).v.D);
+            Assert.Equal(top, PageObjectTests.Call(a, "TrnGetBufValue", 1385, 1, 0).v.D, 4);
             Assert.DoesNotContain(a.Logs, l => l.StartsWith("engine exception", StringComparison.Ordinal));
         }
 

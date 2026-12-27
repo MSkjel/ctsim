@@ -64,7 +64,14 @@ namespace CicodeSim.Tests.Builtins
                 C("none", "TagWrite", "NoSuchTag", "1", 0, 0, ""),
                 C("sync", "TagWrite", "Motor_Speed", "12.5", 0, 1, ""),
                 C("arr", "TagWrite", "Arr_Real[1]", "9", 2, 0, ""),
-                C("bad", "TagWrite", "Tank1_Level", "abc", 0, 0, "")
+                C("bad", "TagWrite", "Tank1_Level", "abc", 0, 0, ""),
+                C("quality", "TagWrite", "Tank1_Level.Q", "1", 0, 0, ""),
+                C("cluster", "TagWrite", "Tank1_Level", "1", 0, 0, "Nope"),
+                C("past", "TagWrite", "Tank1_Level[1]", "1", 0, 0, ""),
+                C("comma", "TagWrite", "Count_Long", "1,234", 0, 0, ""),
+                C("half", "TagWrite", "Count_Long", "2.5", 0, 0, ""),
+                C("blank", "TagWrite", "Count_Long", "", 0, 0, ""),
+                C("blankReal", "TagWrite", "Motor_Speed", "", 0, 0, "")
             );
             var r = s.Call("w");
             Assert.Equal(0, I(r.Task.Result!.Value));
@@ -74,14 +81,33 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, I(r.Task.Result!.Value)); // ScaleCheck: nothing written, a later hardware alarm
             Assert.Equal(0, r.Task.Error);
             Assert.Equal(75.0, s.W.Tags.Get("Tank1_Level").D);
-            Assert.Equal(Codes.TagNotFound, I(s.Result("none")));
+            Assert.Equal(0, I(s.Result("none"))); // the name is looked up after the call
             r = s.Call("sync");
             Assert.Equal(0, I(r.Task.Result!.Value));
             Assert.Equal(2, r.Slices); // bSynch: waited for the write
             Assert.Equal(12.5, s.W.Tags.Get("Motor_Speed").D);
             Assert.Equal(0, I(s.Result("arr")));
             Assert.Equal(9.0, s.W.Tags.Get("Arr_Real", index: 3).D);
-            Assert.Equal(434, I(s.Result("bad")));
+            Assert.Equal(0, I(s.Result("bad"))); // nothing reads the tag: the server refuses it later
+            Assert.Equal(0, I(s.Result("blank")));
+            foreach (
+                var (fn, code) in new[]
+                {
+                    ("quality", Codes.TagReadOnly),
+                    ("cluster", Codes.ClusterNotFound),
+                    ("past", 259),
+                }
+            )
+            {
+                r = s.Call(fn);
+                Assert.Equal((code, code), (I(r.Task.Result!.Value), r.Task.Error));
+            }
+            Assert.Equal(0, I(s.Result("comma")));
+            Assert.Equal(1234, s.W.Tags.Get("Count_Long").I);
+            Assert.Equal(0, I(s.Result("half")));
+            Assert.Equal(2, s.W.Tags.Get("Count_Long").I); // half to even
+            Assert.Equal(0, I(s.Result("blankReal")));
+            Assert.Equal(12.5, s.W.Tags.Get("Motor_Speed").D); // nothing written
             Assert.Equal(Codes.FgBlock, s.Foreground("sync").Error);
         }
 
@@ -132,12 +158,16 @@ namespace CicodeSim.Tests.Builtins
             );
             Assert.Equal("100", S(s.Result("hi")));
             Assert.Equal("%", S(s.Result("units")));
-            // names without case
+            // names without case; the client's own list of the ones it has loaded is with it
             Assert.Equal("%", S(s.Result("unitsLow")));
-            Assert.Equal("levelsensor", S(s.Result("c1Low")));
-            Assert.Equal("levelsensor", S(s.Result("c1")));
+            var r = s.Call("c1");
+            Assert.Equal(("", Codes.PropertyNotReady), (S(r.Task.Result!.Value), r.Task.Error)); // it starts loading
+            s.W.Clock.Advance(1);
+            r = s.Call("c1");
+            Assert.Equal(("levelsensor", 0), (S(r.Task.Result!.Value), r.Task.Error));
+            Assert.Equal("", S(s.Result("c1Low")));
             Assert.Equal("Plant.Tank1", S(s.Result("eq")));
-            var r = s.Call("bogus");
+            r = s.Call("bogus");
             Assert.Equal("", S(r.Task.Result!.Value));
             Assert.Equal(Codes.PropertyNotFound, r.Task.Error);
             Assert.Equal(Codes.TagNotFound, s.Call("none").Task.Error);
@@ -208,22 +238,38 @@ namespace CicodeSim.Tests.Builtins
             s.W.Tags.Set("Tank1_Level", 40.0);
             long h = s.Result("sub").I;
             Assert.True(h >= 0);
+            var early = s.Call("val", h);
+            Assert.Equal(("", Codes.NoValueYet), (S(early.Task.Result!.Value), early.Task.Error));
+            void Later()
+            {
+                s.W.Clock.Advance(0.1);
+                s.Run.Scheduler.Run();
+            }
+            Later();
+            Assert.Equal(1, s.W.Tags.Get("Count_Long").I); // the first value calls it too
             s.W.Tags.Set("Tank1_Level", 60.0);
             s.Run.Scheduler.Run();
-            Assert.Equal(1, s.W.Tags.Get("Count_Long").I); // the callback ran with the handle
+            Assert.Equal(2, s.W.Tags.Get("Count_Long").I); // the callback ran with the handle
             Assert.Equal("Tank1_Level", s.W.Tags.Get("Name_Str").S);
             Assert.Equal(60.0, Value.Deref(s.Result("val", h)).D);
             Assert.Equal("60", S(s.Result("attr", h, "Value")));
             Assert.Equal("Tank1_Level", S(s.Result("attr", h, "FullName")));
-            Assert.Equal(60.0, Value.Deref(s.Result("val", s.Result("subPct").I)).D);
-            Assert.Equal(19200.0, Value.Deref(s.Result("val", s.Result("subRaw").I)).D);
+            long pct = s.Result("subPct").I,
+                rw = s.Result("subRaw").I,
+                none = s.Result("subNone").I;
             Assert.Equal(-1, s.Result("subBad").I);
-            Assert.Equal(-1, s.Result("subNone").I);
+            Assert.True(none >= 0); // an unknown tag is subscribed too
+            Later();
+            Assert.Equal(60.0, Value.Deref(s.Result("val", pct)).D);
+            Assert.Equal(19200.0, Value.Deref(s.Result("val", rw)).D);
+            Assert.Equal(Codes.TagNotFound, s.Call("val", none).Task.Error);
             Assert.Equal(0, s.Result("unsub", h).I);
-            Assert.Equal(Codes.BadHandle, s.Result("unsub", h).I);
+            Assert.Equal(Codes.InvalidArg, s.Result("unsub", h).I);
             s.W.Tags.Set("Tank1_Level", 61.0);
             s.Run.Scheduler.Run();
-            Assert.Equal(1, s.W.Tags.Get("Count_Long").I); // unsubscribed: no more calls
+            Assert.Equal(2, s.W.Tags.Get("Count_Long").I); // unsubscribed: no more calls
+            Assert.Equal(Codes.NoValueYet, s.Call("gv").Task.Error); // its first call subscribes
+            Later();
             Assert.Equal(61.0, Value.Deref(s.Result("gv")).D);
             Assert.Equal((long)WQuality.QualityGood, Value.Deref(s.Result("gvq")).I);
             Assert.Equal(Codes.InvalidArg, s.Call("gvbad").Task.Error); // no brackets in TagGetValue
@@ -275,13 +321,15 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("Tank2_Level", S(s.Result("get", h, "TAG"))); // TAG:D
             Assert.Equal("100", S(s.Result("get", h, "ENG_FULL")));
             var r = s.Call("get", h, "COMMENT"); // not a field of the session
-            Assert.Equal(Codes.BrowseFieldNotFound, r.Task.Error);
+            Assert.Equal(Codes.BrowseFieldInvalid, r.Task.Error);
             Assert.Equal(0, s.Result("next", h).I);
             Assert.Equal("Tank1_Temp", S(s.Result("get", h, "TAG")));
             Assert.Equal(0, s.Result("next", h).I);
-            Assert.Equal(Codes.BrowseEof, s.Result("next", h).I);
+            r = s.Call("next", h); // a tag browse raises, the others return the code
+            Assert.Equal((-1L, Codes.BrowseEof), (r.Task.Result!.Value.I, r.Task.Error));
             Assert.Equal(0, s.Result("close", h).I);
-            Assert.Equal(Codes.BrowseSessionNotFound, s.Result("first", h).I);
+            r = s.Call("first", h);
+            Assert.Equal((-1L, Codes.BrowseSessionNotFound), (r.Task.Result!.Value.I, r.Task.Error));
             Assert.Equal(-1, s.Result("openBad").I);
             long hn = s.Result("openNum").I;
             Assert.Equal(1, s.Result("n", hn).I); // Tank1_Level
@@ -296,7 +344,8 @@ namespace CicodeSim.Tests.Builtins
                 Ret(pb, "page", "EquipGetProperty", "Plant.Tank1", "Page", 2, "");
                 Ret(pb, "parent", "EquipGetProperty", "Plant.Tank1", "Parent", 3, "");
                 Ret(pb, "bogus", "EquipGetProperty", "Plant.Tank1", "Bogus", 3, "");
-                Ret(pb, "none", "EquipGetProperty", "Plant.Nope", "Page", 3, "");
+                Ret(pb, "none", "EquipGetProperty", "Plant.Nope", "Page", 0, "");
+                Ret(pb, "none3", "EquipGetProperty", "Plant.Nope", "Page", 3, "");
                 Ret(pb, "block", "EquipGetProperty", "Plant.Tank2", "Page", 0, "");
                 Ret(pb, "mode", "EquipGetProperty", "Plant.Tank2", "MODE", 3, "");
                 Ret(pb, "mode2", "EquipGetProperty", "Plant.Tank2", "MODE", 2, "");
@@ -332,8 +381,13 @@ namespace CicodeSim.Tests.Builtins
             });
             Assert.Equal("Overview", S(s.Result("page")));
             Assert.Equal("Plant", S(s.Result("parent")));
-            Assert.Equal(Codes.PropertyNotFound, s.Call("bogus").Task.Error);
+            // what is not in equip.dbf comes from the server: 432 until it is here
+            Assert.Equal(Codes.PropertyNotReady, s.Call("bogus").Task.Error);
+            Assert.Equal(Codes.PropertyNotReady, s.Call("mode").Task.Error);
+            s.W.Clock.Advance(1);
+            Assert.Equal(Codes.InvalidArg, s.Call("bogus").Task.Error);
             Assert.Equal(Codes.NameNotFound, s.Call("none").Task.Error);
+            Assert.Equal(0, s.Call("none3").Task.Error); // mode 3: '' and no error
             var r = s.Call("block");
             Assert.Equal("Detail", S(r.Task.Result!.Value));
             Assert.Equal(2, r.Slices);
@@ -412,7 +466,7 @@ namespace CicodeSim.Tests.Builtins
                 Ret(pb, "ropenBad", "EquipRefBrowseOpen", "NOPE=1", "", "");
                 Ret(pb, "sopen", "EquipStateBrowseOpen", "Plant.Tank2", "NAME,DESC");
                 Ret(pb, "eopen", "EquipBrowseOpen", "NAME=Plant.*", "NAME", "");
-                Ret(pb, "topen", "TagBrowseOpen", "TAG=Tank1*", "TAG", "TAG", "");
+                Ret(pb, "topen", "TagBrowseOpen", "TAG=Tank1*", "TAG", "TAG:A", "");
                 BrowseFns(pb, "r", "EquipRef");
                 BrowseFns(pb, "s", "EquipState");
                 BrowseFns(pb, "e", "Equip");
@@ -493,14 +547,19 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal("Mode", S(s.Result("rget", h, "REFITEM")));
             Assert.Equal(0, s.Result("rnext", h).I);
             Assert.Equal("Plant.Tank2", S(s.Result("rget", h, "REFEQUIP")));
-            Assert.Equal(Codes.BrowseEof, s.Result("rnext", h).I);
-            Assert.Equal(0, s.Result("rprev", h).I); // back from past the end
+            var r = s.Call("rnext", h); // steps past the last record once without an error
+            Assert.Equal((0L, 0), (r.Task.Result!.Value.I, r.Task.Error));
+            Assert.Equal(Codes.BrowseEof, s.Call("rget", h, "REFITEM").Task.Error);
+            r = s.Call("rnext", h); // raised too
+            Assert.Equal(((long)Codes.BrowseEof, Codes.BrowseEof), (r.Task.Result!.Value.I, r.Task.Error));
+            Assert.Equal(0, s.Result("rprev", h).I);
             Assert.Equal("Level", S(s.Result("rget", h, "REFITEM")));
             Assert.Equal(Codes.BrowseFieldNotFound, s.Call("rget", h, "COMMENT").Task.Error);
-            Assert.Equal(-1, s.Result("ropenBad").I);
+            r = s.Call("rfirst", s.Result("ropenBad").I); // opens; every call gives the error
+            Assert.Equal(Codes.BrowseFieldNotFound, r.Task.Error);
             Assert.Equal(Codes.BrowseSessionNotFound, s.Result("sfirst", h).I); // another kind's handle
             Assert.Equal(0, s.Result("rclose", h).I);
-            Assert.Equal(Codes.BrowseSessionNotFound, s.Result("rclose", h).I);
+            Assert.Equal(Codes.BadHandle, s.Result("rclose", h).I);
 
             // states: EQUIPMENT, then NAME
             long hs = s.Result("sopen").I;
@@ -524,7 +583,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0, s.Result("tfirst", ht).I);
             Assert.Equal(0, s.Result("tnext", ht).I);
             Assert.Equal(0, s.Result("tprev", ht).I);
-            Assert.Equal(Codes.BrowseEof, s.Result("tprev", ht).I);
+            Assert.Equal(Codes.BrowseEof, s.Call("tprev", ht).Task.Error);
             Assert.Equal(0, s.Result("check").I);
         }
 
@@ -583,15 +642,20 @@ namespace CicodeSim.Tests.Builtins
             s.W.Tags.Set("Count_Long", 0);
             s.W.Tags.Set("Tank1_Level", 30.0);
             long h = s.Result("sub").I;
+            Assert.Equal((long)WQuality.QualitySubscribing, s.Result("q", h).I); // no value yet
+            long at = (long)s.W.Clock.NowFiletime();
+            s.W.Clock.Advance(1);
             Assert.Equal((long)WQuality.QualityGood, s.Result("q", h).I);
-            Assert.Equal((long)s.W.Clock.NowFiletime(), s.Result("ts", h, "ValueTimestamp").I);
+            Assert.Equal(at, s.Result("ts", h, "ValueTimestamp").I);
             Assert.Equal(Codes.InvalidArg, s.Call("ts", h, "Bogus").Task.Error);
             var r = s.Call("q", 999);
-            Assert.Equal(Codes.BadHandle, r.Task.Error);
+            Assert.Equal(Codes.InvalidArg, r.Task.Error);
+            Assert.Equal(256, s.Call("tag", 999).Task.Error);
             Value tag = Value.Deref(s.Result("tag", h));
             Assert.Equal(30.0, tag.D);
             Assert.Equal(WQuality.QualityGood, tag.Q);
             Assert.Equal(0, s.Result("add", h, "Bump").I);
+            Assert.Equal(Codes.InvalidArg, s.Result("add", h, "bump").I); // it is called already
             Assert.Equal(Codes.InvalidArg, s.Result("add", h, "NoSuchFn").I);
             s.W.Tags.Set("Tank1_Level", 31.0);
             s.Run.Scheduler.Run();
@@ -639,9 +703,9 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal((long)s.W.Clock.NowFiletime(), s.Result("t").I); // the write's time
             Assert.Equal(0, s.Result("tc").I); // a constant: no timestamp
             Assert.Equal(0, s.Result("res").I);
-            Assert.Equal(-1, s.Result("resNone").I);
+            Assert.Equal(1, s.Result("resNone").I); // a handle all the same
             Assert.Equal(0, s.Result("unres").I);
-            Assert.Equal(Codes.BadHandle, s.Result("unres").I);
+            Assert.Equal(Codes.InvalidArg, s.Result("unres").I);
             Assert.Equal(1, s.Result("reload").I);
         }
 

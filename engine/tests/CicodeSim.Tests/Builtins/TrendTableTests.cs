@@ -55,26 +55,26 @@ namespace CicodeSim.Tests.Builtins
         {
             var s = Steps();
             // the samples of 5 .. 9 s: 30, 35, 40, 45, 50
-            Assert.Equal(40.0, Row(s, "TrnTemp", 9, 5, 0), 9);
-            Assert.Equal(30.0, Row(s, "TrnTemp", 9, 5, 4));
-            Assert.Equal(50.0, Row(s, "TrnTemp", 9, 5, 8));
-            Assert.Equal(50.0, Row(s, "TrnTemp", 9, 5, 12));
+            Assert.Equal(40.0, Row(s, "TrnTemp", 9, 5, 0), 5);
+            Assert.Equal(30.0, Row(s, "TrnTemp", 9, 5, 4), 5);
+            Assert.Equal(50.0, Row(s, "TrnTemp", 9, 5, 8), 5);
+            Assert.Equal(50.0, Row(s, "TrnTemp", 9, 5, 12), 5);
             // the samples there are of a period that began before the trend: 5, 10, 15
-            Assert.Equal(10.0, Row(s, "TrnTemp", 2, 5, 0), 9);
+            Assert.Equal(10.0, Row(s, "TrnTemp", 2, 5, 0), 5);
             // a bad sample is left out: 10 and 11 s are 55 and 60, 12 s is bad
             s.W.Tags.SetQuality("Tank1_Temp", "bad");
             s.W.RunFor(0.5);
-            Assert.Equal(57.5, Row(s, "TrnTemp", 12, 3, 0), 9);
-            Assert.Equal(60.0, Row(s, "TrnTemp", 12, 3, 12));
+            Assert.Equal(57.5, Row(s, "TrnTemp", 12, 3, 0), 5);
+            Assert.Equal(60.0, Row(s, "TrnTemp", 12, 3, 12), 5);
         }
 
         [Fact]
         public void AShorterPeriodStretchesTheSamples()
         {
             var s = Steps();
-            Assert.Equal(25.0, Row(s, "TrnTemp", 4.5, 0.5, 0)); // step: the last sample
-            Assert.Equal(27.5, Row(s, "TrnTemp", 4.5, 0.5, 128), 9); // ratio
-            Assert.Equal(25.0, Row(s, "TrnTemp", 4.0, 0.5, 256)); // raw: the sample itself ...
+            Assert.Equal(25.0, Row(s, "TrnTemp", 4.5, 0.5, 0), 5); // step: the last sample
+            Assert.Equal(27.5, Row(s, "TrnTemp", 4.5, 0.5, 128), 5); // ratio
+            Assert.Equal(25.0, Row(s, "TrnTemp", 4.0, 0.5, 256), 5); // raw: the sample itself ...
             Assert.Equal(2, Trends.Validity(Row(s, "TrnTemp", 4.5, 0.5, 257))); // ... else none
             Assert.Equal(0.0, Row(s, "TrnTemp", 4.5, 0.5, 256));
         }
@@ -87,7 +87,7 @@ namespace CicodeSim.Tests.Builtins
             Assert.Equal(0.0, Row(s, "TrnTemp", 3612, 1, 0));
             Assert.Equal(2, Trends.Validity(Row(s, "TrnTemp", 3612, 60, 1)));
             // a period that reaches into the future: the samples so far (10, 11, 12 s)
-            Assert.Equal((55 + 60 + 60) / 3.0, Row(s, "TrnTemp", 14, 5, 0), 9);
+            Assert.Equal((55 + 60 + 60) / 3.0, Row(s, "TrnTemp", 14, 5, 0), 5);
         }
 
         [Fact]

@@ -80,7 +80,7 @@ namespace CicodeSim.Builtins
         {
             if (h.World == null)
                 return NoScheduler(t);
-            var s = CicodeSim.World.EquipScheduler.Of(h.World);
+            var s = h.World.Scheduler;
             long id = s.Add(
                 Os(a, 0),
                 Os(a, 1),
@@ -102,7 +102,7 @@ namespace CicodeSim.Builtins
         )]
         private static Value ScheduleItemSetRepeat(SimHost h, CicodeTask t, ArgList a)
         {
-            var it = h.World != null ? CicodeSim.World.EquipScheduler.Of(h.World).Get(Opt(a, 1, -1)) : null;
+            var it = h.World != null ? h.World.Scheduler.Get(Opt(a, 1, -1)) : null;
             if (it == null)
                 return W.I(Codes.InvalidArg);
             it.Freq = Opt(a, 2, -1);
@@ -129,7 +129,7 @@ namespace CicodeSim.Builtins
         )]
         private static Value ScheduleItemModify(SimHost h, CicodeTask t, ArgList a)
         {
-            var it = h.World != null ? CicodeSim.World.EquipScheduler.Of(h.World).Get(Opt(a, 1, -1)) : null;
+            var it = h.World != null ? h.World.Scheduler.Get(Opt(a, 1, -1)) : null;
             if (it == null)
                 return W.I(Codes.InvalidArg);
             it.State = Os(a, 2);
@@ -149,7 +149,7 @@ namespace CicodeSim.Builtins
         )]
         private static Value ScheduleItemDelete(SimHost h, CicodeTask t, ArgList a)
         {
-            bool ok = h.World != null && CicodeSim.World.EquipScheduler.Of(h.World).Delete(Opt(a, 1, -1));
+            bool ok = h.World != null && h.World.Scheduler.Delete(Opt(a, 1, -1));
             return W.BlockOneTurn(t, "ScheduleItemDelete", () => W.I(ok ? 0 : Codes.InvalidArg));
         }
 

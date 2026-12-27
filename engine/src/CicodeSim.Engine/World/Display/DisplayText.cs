@@ -142,7 +142,9 @@ namespace CicodeSim.World.Display
             );
         }
 
-        /// <summary>Translate each '@(native)' in ``s``.</summary>
+        /// <summary>Translate each '@(native, width, justify)' in ``s``: the text in its width
+        /// (at least 1, 254 at most; L left, R right, C centred, N as it is). What follows the
+        /// width counts for one character, the ')' when the text is right.</summary>
         public static string Translate(string s, Func<string, string?>? lookup)
         {
             if (s.IndexOf("@(", StringComparison.Ordinal) < 0)
@@ -155,8 +157,8 @@ namespace CicodeSim.World.Display
                 {
                     int j = i + 2;
                     var inner = new StringBuilder();
-                    bool closed = false,
-                        format = false;
+                    int width = 0;
+                    char justify = 'N';
                     while (j < s.Length)
                     {
                         if (
@@ -165,36 +167,67 @@ namespace CicodeSim.World.Display
                             && (s[j + 1] == ')' || s[j + 1] == '(' || s[j + 1] == ',' || s[j + 1] == '@')
                         )
                         {
-                            if (!format)
-                                inner.Append(s[j + 1]);
+                            inner.Append(s[j + 1]);
                             j += 2;
                             continue;
                         }
                         if (s[j] == ')')
                         {
-                            closed = true;
                             j++;
                             break;
                         }
                         if (s[j] == ',')
-                            format = true;
-                        else if (!format)
-                            inner.Append(s[j]);
+                        {
+                            j = Width(s, j + 1, out width, out justify);
+                            break;
+                        }
+                        inner.Append(s[j]);
                         j++;
                     }
-                    if (!closed)
-                    {
-                        sb.Append(s, i, s.Length - i);
-                        break;
-                    }
                     string native = inner.ToString();
-                    sb.Append(lookup?.Invoke(native) ?? native);
+                    sb.Append(InWidth(lookup?.Invoke(native) ?? native, width, justify));
                     i = j;
                     continue;
                 }
                 sb.Append(s[i++]);
             }
             return sb.ToString();
+        }
+
+        /// <summary>The width and justification after the ',' at <paramref name="j"/>; returns
+        /// where the text goes on.</summary>
+        private static int Width(string s, int j, out int width, out char justify)
+        {
+            int Blanks(int p)
+            {
+                while (p < s.Length && (s[p] == ' ' || s[p] == '\t'))
+                    p++;
+                return p;
+            }
+            j = Blanks(j);
+            width = (int)Math.Max(1, Math.Min(254, Builtins.C.Atol(s.Substring(j))));
+            justify = 'L';
+            while (j < s.Length && s[j] >= '0' && s[j] <= '9')
+                j++;
+            if (j < s.Length && s[j] == ',')
+            {
+                j = Blanks(j + 1);
+                if (j < s.Length && s[j] != ')')
+                    justify = char.ToUpperInvariant(s[j++]);
+            }
+            return Math.Min(s.Length, Blanks(j) + 1);
+        }
+
+        private static string InWidth(string text, int width, char justify)
+        {
+            if (justify == 'N')
+                return text;
+            int room = width - text.Length;
+            if (room <= 0)
+                return text.Substring(0, width);
+            return justify == 'R' ? text.PadLeft(width)
+                : justify == 'C' ? text.PadLeft(text.Length + room / 2).PadRight(width)
+                : text.PadRight(width);
         }
     }
 

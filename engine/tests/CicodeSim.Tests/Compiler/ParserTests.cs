@@ -347,9 +347,9 @@ namespace CicodeSim.Tests.Compiler
         }
 
         // ------------------------------------------------------------- page fields
-        private static (Expr? e, List<string> diags) PageExpr(string src)
+        private static (Expr? e, List<string> diags) PageExpr(string src, bool ranged = true)
         {
-            var p = new Parser(Lexer.Tokenize(src, null, "", "page"), mode: "page");
+            var p = new Parser(Lexer.Tokenize(src, null, "", "page"), mode: "page") { Ranged = ranged };
             return (p.ParseExpressionField(), p.Diags.Select(d => d.Name).ToList());
         }
 
@@ -377,7 +377,8 @@ namespace CicodeSim.Tests.Compiler
             (e, _) = PageExpr("a + b^(0.0,100)");
             var b = Assert.IsType<Binary>(e);
             Assert.IsType<Range>(b.Right);
-            // in a .ci file '^' stays E2020 (lexical o10)
+            // a field without a range, and a .ci file (lexical o10): '^' is E2020
+            Assert.Equal(new[] { "E2020" }, PageExpr("a^(0,100)", ranged: false).diags);
             Assert.Contains("E2020", Codes("FUNCTION F()\n\tINT i = 2 ^ 3;\nEND\n"));
         }
 

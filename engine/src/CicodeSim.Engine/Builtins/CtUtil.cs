@@ -150,7 +150,7 @@ namespace CicodeSim.Builtins
                 Y = y,
                 Menu = tree,
                 MenuFont = DisplayBuiltins.Of(h).PopupMenuFont,
-                Window = World.Display.TaskContext.Window(t, DisplayBuiltins.Of(h).DefaultWindow),
+                Window = DisplayBuiltins.Of(h).WindowOf(t),
                 Task = t.Handle,
             };
             h.World?.Trace?.Event(

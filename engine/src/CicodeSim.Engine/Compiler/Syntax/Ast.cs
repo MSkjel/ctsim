@@ -350,6 +350,9 @@ namespace CicodeSim.Compiler.Syntax
         public string Name;
         public string Suffix;
 
+        /// <summary>'?Tag?[1]'.</summary>
+        public List<Expr>? Indices;
+
         public Assoc(string name, int pos, int line, string suffix = "")
             : base(pos, line)
         {
@@ -387,18 +390,6 @@ namespace CicodeSim.Compiler.Syntax
             : base(pos, line)
         {
             Text = text;
-        }
-    }
-
-    /// <summary>A %name% genie token left in a page expression (substituted before compiling).</summary>
-    public sealed class GenieParam : Expr
-    {
-        public string Name;
-
-        public GenieParam(string name, int pos, int line)
-            : base(pos, line)
-        {
-            Name = name;
         }
     }
 

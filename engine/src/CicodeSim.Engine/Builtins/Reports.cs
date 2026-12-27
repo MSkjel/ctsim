@@ -613,12 +613,7 @@ namespace CicodeSim.Builtins
                     var res =
                         declare && vars != null
                             ? unit.CompileReportBlock(text, vars, project)
-                            : unit.CompileField(
-                                text,
-                                kind == PageFieldKind.Command ? "command" : "expression",
-                                project,
-                                vars: vars
-                            );
+                            : unit.CompileField(text, FunctionGen.FieldKind(kind), project, vars: vars);
                     if (res.Errors.Count > 0)
                     {
                         error = res.Errors[0].Name + " " + res.Errors[0].Message;
@@ -637,6 +632,24 @@ namespace CicodeSim.Builtins
                 error = e.Message;
                 return null;
             }
+        }
+
+        /// <summary>A task of an expression of the project's source, compiled as a page's is.</summary>
+        internal static CicodeTask ExpressionTask(SimHost h, CicodeVm vm, string text, string name)
+        {
+            var pools = new LoosePools();
+            byte[] code = Compile(h, text, PageFieldKind.Expression, pools, out string? error, out _)
+                ?? throw new Sim.CallTextException(0, error ?? "it does not compile");
+            return vm.TaskForBlock(code, pools.ToProgram(), false, name);
+        }
+
+        /// <summary>Statements of the project's source, compiled as a page's command is; null and why
+        /// when they do not compile.</summary>
+        internal static (byte[] Code, CProgram Program)? Statements(SimHost h, string text, out string? error)
+        {
+            var pools = new LoosePools();
+            byte[]? code = Compile(h, text, PageFieldKind.Command, pools, out error, out _);
+            return code == null ? ((byte[], CProgram)?)null : (code, pools.ToProgram());
         }
 
         /// <summary>The format file of a report: REPORT (no extension: .RPT), a path

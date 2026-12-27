@@ -437,7 +437,7 @@ namespace CicodeSim.Builtins
         [Builtin(
             "PageListInfo",
             Doc = "1188759",
-            Errors = "274 a type of 4 or more, no window or an index outside the list (raised, \"\")",
+            Errors = "257 an index outside the list; 274 a type of 4 or more or no window (raised, \"\")",
             Notes = "Type 0 the page name, 1 its configured title, 2 its active title, 3 its name (guess)."
         )]
         private static Value PageListInfo(SimHost h, CicodeTask t, ArgList a)
@@ -448,7 +448,7 @@ namespace CicodeSim.Builtins
             ushort type = (ushort)Arg(a, 1, 0);
             if (type >= 4 || w == null || i < 0 || i >= w.PageList.Count)
             {
-                W.Raise(t, 274);
+                W.Raise(t, type >= 4 || w == null ? Codes.InvalidArg : Codes.OutOfRange);
                 return W.Empty;
             }
             string name = w.PageList[i];
@@ -588,7 +588,7 @@ namespace CicodeSim.Builtins
         [Builtin(
             "PageFileInfo",
             Doc = "1188744",
-            Errors = "274 the page's drawing cannot be read or a mode other than 0 / 1 (raised, 0)",
+            Errors = "261 the page's drawing cannot be read; 274 a mode other than 0 / 1 (raised, 0)",
             Notes = "Mode 0 the page width, 1 its height (pixels), from a shown page's drawing, the page's drawing summary (IDisplayHost), else the head of its .ctg (the unit's project folders in search order: the width and height in the page block's head)."
         )]
         private static Value PageFileInfo(SimHost h, CicodeTask t, ArgList a)
@@ -600,8 +600,10 @@ namespace CicodeSim.Builtins
                     return W.I((short)w);
                 if (mode == 1)
                     return W.I((short)ht);
+                W.Raise(t, Codes.InvalidArg);
+                return W.I(0);
             }
-            W.Raise(t, 274);
+            W.Raise(t, Codes.FileNotFound);
             return W.I(0);
         }
 

@@ -17,6 +17,10 @@ namespace CicodeSim.Builtins
         public string ShortDate = "dd/mm/yy";
         public string LongDate = "dddd, d mmmm yyyy";
 
+        /// <summary>The month and day, and the year and month, of a TIMESTAMP (.NET patterns).</summary>
+        public string MonthDay = "MMMM d",
+            YearMonth = "MMMM yyyy";
+
         /// <summary>iDate: 0 MDY, 1 DMY, 2 YMD.</summary>
         public int DateOrder = 1;
 
@@ -82,7 +86,8 @@ namespace CicodeSim.Builtins
         );
 
         /// <summary>This computer's settings (Windows, Region), read as the runtime reads them at
-        /// its start; the defaults where Windows has none. For hosts.</summary>
+        /// its start; the defaults where Windows has none. AM / PM and the month patterns are the
+        /// defaults always: the runtime does not take Windows' own. For hosts.</summary>
         public static TimeLocale OfWindows()
         {
             var d = Default;
@@ -91,11 +96,6 @@ namespace CicodeSim.Builtins
                 var sb = new StringBuilder(0x100);
                 GetProfileString("intl", key, def, sb, sb.Capacity);
                 return sb.Length > max ? sb.ToString(0, max) : sb.ToString();
-            }
-            string Text(string key, string def)
-            {
-                string s = Get(key, def, 7);
-                return s.Length > 0 ? s : def;
             }
             return new TimeLocale
             {
@@ -110,8 +110,6 @@ namespace CicodeSim.Builtins
                     _ => 1,
                 },
                 Hour24 = Get("iTime", "0", 0xff) == "1",
-                Am = Text("s1159", d.Am),
-                Pm = Text("s2359", d.Pm),
             };
         }
 
@@ -178,6 +176,8 @@ namespace CicodeSim.Builtins
             d.ShortTimePattern = Hour24 ? "HH:mm" : "hh:mm tt";
             d.LongTimePattern = Hour24 ? "HH:mm:ss" : "hh:mm:ss tt";
             d.FullDateTimePattern = d.LongDatePattern + " " + d.LongTimePattern;
+            d.MonthDayPattern = MonthDay;
+            d.YearMonthPattern = YearMonth;
             _dtfi = DateTimeFormatInfo.ReadOnly(d);
             return _dtfi;
         }
@@ -899,14 +899,19 @@ namespace CicodeSim.Builtins
             return W.R(d.ToOADate());
         }
 
-        [Builtin("OLEDateToTime", Doc = "1193724", Errors = "274 not a date of 1980..2037 (returns 0)")]
+        [Builtin(
+            "OLEDateToTime",
+            Doc = "1193724",
+            Errors = "274 not a date of 1980..2037 (returns 0)",
+            Notes = "To the nearest second."
+        )]
         private static Value OLEDateToTime(SimHost h, CicodeTask t, ArgList a)
         {
             double ole = A.R(a.Get(0));
             bool local = A.Short(A.I(a.Get(1))) != 0;
             try
             {
-                DateTime d = DateTime.FromOADate(ole);
+                DateTime d = DateTime.FromOADate(ole).AddMilliseconds(500);
                 long time;
                 if (local)
                 {
@@ -918,7 +923,7 @@ namespace CicodeSim.Builtins
                 }
                 else
                     time = (long)Math.Floor((DateTime.SpecifyKind(d, DateTimeKind.Utc) - Epoch).TotalSeconds);
-                if (unchecked((uint)(time + 0xed315a00L)) < 0x6d182000u)
+                if (time >= 0 && unchecked((uint)(time + 0xed315a00L)) < 0x6d182000u)
                     return W.I(time);
             }
             catch (ArgumentException) { }
@@ -1062,16 +1067,11 @@ namespace CicodeSim.Builtins
             DateTime d = View(h, utc, asUtc);
             if (NamesOffset(fmt))
             {
-                if (!asUtc)
+                // a UTC DateTime prints Z for 'K' / 'o', and the local offset for 'z'
+                if (!asUtc || (fmt.IndexOf('K') < 0 && fmt != "o" && fmt != "O"))
                     return new DateTimeOffset(
                         DateTime.SpecifyKind(d, DateTimeKind.Unspecified),
                         h.TimeZone.GetUtcOffset(utc)
-                    ).ToString(fmt, dtfi);
-                // a UTC DateTime: 'K' / 'o' print Z; .NET Framework prints this computer's offset for 'z'
-                if (fmt.IndexOf('K') < 0 && fmt != "o" && fmt != "O")
-                    return new DateTimeOffset(
-                        DateTime.SpecifyKind(utc, DateTimeKind.Unspecified),
-                        TimeSpan.Zero
                     ).ToString(fmt, dtfi);
             }
             return d.ToString(fmt, dtfi);
@@ -1192,8 +1192,8 @@ namespace CicodeSim.Builtins
         [Builtin(
             "TimestampDifference",
             Doc = "1193769",
-            Errors = "274 invalid timestamp or part (returns 0)",
-            Notes = "|t1 - t2| in the part's units; cumulative = the whole period, non-cumulative = the part's own field (seconds 0..59 ...). Months / years count whole calendar months (verify)."
+            Errors = "274 invalid timestamp or part (returns 0); 257 more than an INT holds (raised, the INT's end)",
+            Notes = "t1 - t2 in the part's units, negative when t1 is the earlier; cumulative = the whole period, non-cumulative = the part's own field (seconds 0..59 ...). Years, months and days compare the UTC dates' own fields, the time of day left out."
         )]
         private static Value TimestampDifference(SimHost h, CicodeTask t, ArgList a)
         {
@@ -1206,16 +1206,20 @@ namespace CicodeSim.Builtins
                 W.Raise(t, Codes.InvalidArg);
                 return W.I(0);
             }
+            int sign = 1;
             if (d1 < d2)
             {
-                var x = d1;
-                d1 = d2;
-                d2 = x;
+                (d1, d2) = (d2, d1);
+                sign = -1;
             }
             long ms = (long)((d1.Ticks - d2.Ticks) / 10000);
             int months = (d1.Year - d2.Year) * 12 + d1.Month - d2.Month;
-            if (months > 0 && d2.AddMonths(months) > d1)
+            int days = d1.Day - d2.Day;
+            if (days < 0)
+            {
                 months--;
+                days += DateTime.DaysInMonth(d2.Year, d2.Month);
+            }
             long r;
             switch (part)
             {
@@ -1226,9 +1230,7 @@ namespace CicodeSim.Builtins
                     r = cum ? months : months % 12;
                     break;
                 case 2:
-                    r = cum
-                        ? ms / 86400000
-                        : (long)((d1 - d2.AddMonths(months)).Ticks / TimeSpan.TicksPerDay);
+                    r = cum ? ms / 86400000 : days;
                     break;
                 case 3:
                     r = cum ? ms / 3600000 : ms / 3600000 % 24;
@@ -1243,7 +1245,13 @@ namespace CicodeSim.Builtins
                     r = cum ? ms : ms % 1000;
                     break;
             }
-            return W.I((int)r);
+            r *= sign;
+            if (r < int.MinValue || r > int.MaxValue)
+            {
+                W.Raise(t, Errors.Range);
+                r = sign < 0 ? int.MinValue : int.MaxValue;
+            }
+            return W.I(r);
         }
 
         [Builtin(
@@ -1378,8 +1386,8 @@ namespace CicodeSim.Builtins
             var dtfi = h.Locale.DotNet();
             if (f == 14)
                 return W.S(A.Cap(View(h, u, asUtc).ToString(dtfi.LongTimePattern + ".fff", dtfi)));
-            // R and u are UTC patterns: .NET formats the value as given; U converts it to UTC
-            return W.S(A.Cap(FormatTs(h, u, asUtc || f == 10 || f == 12, TsFormats[f], dtfi)));
+            // R and u name UTC but .NET formats the value as given; U converts it
+            return W.S(A.Cap(FormatTs(h, u, asUtc, TsFormats[f], dtfi)));
         }
 
         [Builtin(

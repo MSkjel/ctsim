@@ -488,6 +488,9 @@ namespace CicodeSim.Builtins
     /// <summary>Task built-ins over the VM scheduler.</summary>
     public static class Tasks
     {
+        private const string WindowKey = CicodeSim.World.Display.TaskContext.WindowKey;
+        private const string HomeKey = CicodeSim.World.Display.TaskContext.HomeKey;
+
         internal static CicodeTask? Find(CicodeTask t, long h)
         {
             var s = t.Vm.Scheduler;
@@ -576,20 +579,16 @@ namespace CicodeSim.Builtins
                 return W.I(-1); // out of Cicode threads: -> -1
             }
             var disp = h.World?.Display;
-            var window = disp?.OpenWindow(CicodeSim.World.Display.TaskContext.Window(t, disp.DefaultWindow));
+            var window = disp?.OpenWindow(disp.WindowOf(t));
             if ((mode & 1) != 0)
                 window?.Page?.Tasks.Add(nt);
             if ((mode & 2) != 0)
                 window?.Tasks.Add(nt);
-            // no cluster: the caller's cluster context
-            if (cluster.Length == 0 && t.Data.TryGetValue("cluster", out object? own) && own is string oc)
-                cluster = oc;
+            InheritContext(h, t, nt);
             if (cluster.Length > 0)
                 nt.Data["cluster"] = cluster;
-            // a new task runs in its creator's window (the scheduler selects the
-            // task's window before it runs), its AN -1
-            if (t.Data.TryGetValue(CicodeSim.World.Display.TaskContext.WindowKey, out object? win))
-                nt.Data[CicodeSim.World.Display.TaskContext.WindowKey] = win;
+            if ((mode & 16) != 0 || fn == null || !t.Vm.ReadsTags(fn))
+                FirstTurn(h, t, nt);
             return W.I(nt.Handle);
         }
 
@@ -598,7 +597,7 @@ namespace CicodeSim.Builtins
             Doc = "1193669",
             Effects = "starts a Cicode task in the VM's scheduler",
             Errors = "274 unknown cluster (returns -1)",
-            Notes = "Mode 8: -1 when a live task of that name exists; modes 1 and 2 end the task when the page its creator's window shows changes / that window is freed (a task that does this itself finishes the call first); 16 (no I/O wait) starts at once like every simulated task. A name with no user function starts the built-in of that name (as TaskCall). An unknown function or bad argument text returns -1 without an error (433 / 529 write a kernel message to the host's log). A handle is the scheduler's."
+            Notes = "Mode 8: -1 when a live task of that name exists; modes 1 and 2 end the task when the page its creator's window shows changes / that window is freed (a task that does this itself finishes the call first); the first turn runs at once, inside the caller's, which keeps the window it ends in; a function that reads tags waits for them instead, except in mode 16. A name with no user function starts the built-in of that name (as TaskCall). An unknown function or bad argument text returns -1 without an error (433 / 529 write a kernel message to the host's log). A handle is the scheduler's."
         )]
         private static Value TaskNew(SimHost h, CicodeTask t, ArgList a) =>
             NewTask(h, t, a, A.S(a.Get(0)), A.S(a.Get(1)), A.I(a.Get(2)) & 0xFFFF, -1, A.S(a.Get(3)));
@@ -669,7 +668,9 @@ namespace CicodeSim.Builtins
                 W.Raise(t, e.Code);
                 return W.Empty;
             }
-            InheritContext(t, child);
+            InheritContext(h, t, child);
+            if (!t.Vm.ReadsTags(fn))
+                FirstTurn(h, t, child);
             t.Wait = new Wait(TaskState.Wait, "TaskCall(" + fn.Name + ")")
             {
                 Poll = () => child.Done,
@@ -678,13 +679,34 @@ namespace CicodeSim.Builtins
             return Value.Block;
         }
 
-        /// <summary>TaskCall's task inherits the caller's window and cluster context.</summary>
-        private static void InheritContext(CicodeTask t, CicodeTask child)
+        /// <summary>A new task runs in its creator's window (its AN -1) and cluster context.</summary>
+        private static void InheritContext(SimHost h, CicodeTask t, CicodeTask child)
         {
             if (t.Data.TryGetValue("cluster", out object? own) && own is string oc && oc.Length > 0)
                 child.Data["cluster"] = oc;
-            if (t.Data.TryGetValue(CicodeSim.World.Display.TaskContext.WindowKey, out object? win))
-                child.Data[CicodeSim.World.Display.TaskContext.WindowKey] = win;
+            if (h.World == null)
+                return;
+            int window = h.World.Display.WindowOf(t);
+            child.Data[t.Data.ContainsKey(WindowKey) ? WindowKey : HomeKey] = window;
+        }
+
+        /// <summary>A new task's first turn runs inside its creator's; the window it is in at the end of
+        /// that turn is then its creator's too.</summary>
+        private static void FirstTurn(SimHost h, CicodeTask t, CicodeTask child)
+        {
+            if (h.Nesting >= SimHost.MaxNesting)
+                return; // (it runs at its own turn)
+            h.Nesting++;
+            try
+            {
+                t.Vm.Scheduler!.StartNow(child);
+            }
+            finally
+            {
+                h.Nesting--;
+            }
+            if (h.World?.Display is { } d && d.WindowOf(child) is int now && now != d.WindowOf(t))
+                t.Data[WindowKey] = now;
         }
 
         /// <summary>TaskCall of a built-in: the same new task and wait as for a user function;
@@ -728,7 +750,8 @@ namespace CicodeSim.Builtins
                 W.Raise(t, e.Code);
                 return W.Empty;
             }
-            InheritContext(t, child);
+            InheritContext(h, t, child);
+            FirstTurn(h, t, child);
             t.Wait = new Wait(TaskState.Wait, "TaskCall(" + b.Name + ")")
             {
                 Poll = () => child.Done,

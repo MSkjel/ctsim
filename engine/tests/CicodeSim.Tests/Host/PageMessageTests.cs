@@ -89,6 +89,40 @@ namespace CicodeSim.Tests.Host
             }
         }
 
+        /// <summary>A task that ends because its page closed says so, and is no error in the
+        /// log.</summary>
+        [ProjectFact]
+        public void ATaskThatEndsWithItsPageIsNoError()
+        {
+            using (var sim = SimTestUtil.Start(SimCorpus.Example))
+            {
+                var ev = new SimEvents(sim);
+                var ended = new List<TaskSummary>();
+                sim.TaskExited += t =>
+                {
+                    lock (ended)
+                        ended.Add(t);
+                };
+                Run(sim, "PageDisplay(\"Dynamic_1\")");
+                var o = Run(sim, "TaskNew(\"Sleep\", \"600\", 1)");
+                Run(sim, "PageDisplay(\"Disabled\")");
+                TaskSummary? t1 = null;
+                SimTestUtil.Until(
+                    sim,
+                    () =>
+                    {
+                        lock (ended)
+                            return (t1 = ended.FirstOrDefault(t => t.HaltReason == "page closed")) != null;
+                    },
+                    what: "the page's task ended"
+                );
+                Assert.Equal(o.Result, t1!.Handle.ToString());
+                Assert.True(t1.ToJson()["closed"].Bool);
+                lock (ev.Logs)
+                    Assert.DoesNotContain(ev.Logs, e => e.Text.Contains("page closed"));
+            }
+        }
+
         /// <summary>A hardware error's log line carries the Cicode call stack (innermost first,
         /// with files and lines) and its plain-word message, also as JSON.</summary>
         [ProjectFact]

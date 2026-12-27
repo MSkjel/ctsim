@@ -220,12 +220,12 @@ namespace CicodeSim.Builtins
         private static Tuple<string, string>? _brand;
 
         /// <summary>The product version label.</summary>
-        public const string VersionLabel = "8.50.0.368";
+        public const string VersionLabel = "8.50";
 
         [Builtin(
             "ProductInfo",
             Doc = "1188607",
-            Notes = "0 the product (CtVersion.xml BRAND/PRODUCT 'Plant SCADA'), 1 the company ('AVEVA'), 2 '8' and 3 '50', 4 '8.50.0.368', other ''."
+            Notes = "0 the product (CtVersion.xml BRAND/PRODUCT 'Plant SCADA'), 1 the company ('AVEVA'), 2 '8' and 3 '50', 4 '8.50', other ''."
         )]
         private static Value ProductInfo(SimHost h, CicodeTask t, ArgList a)
         {
@@ -249,7 +249,7 @@ namespace CicodeSim.Builtins
         [Builtin(
             "Version",
             Doc = "1188629",
-            Notes = "0 '8', 1 '50', 2 the revision '0', 3 the version text '8.50.0.368', other ''."
+            Notes = "0 '8', 1 '50', 2 the revision '0', 3 the version text '8.50', other ''."
         )]
         private static Value Version(SimHost h, CicodeTask t, ArgList a)
         {

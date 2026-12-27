@@ -32,6 +32,11 @@ namespace CicodeSim.Vm
             return bas < sp ? bas : sp;
         }
 
+        /// <summary>The kernel lets no task run longer than this without a break, whatever [Code]TimeSlice
+        /// is. (Other Cicode tasks that are ready do not end a slice: a statement that calls a function
+        /// is not cut in two for them.)</summary>
+        private const int KernelMs = 100;
+
         public static int RunSlice(CicodeVm vm, CicodeTask task)
         {
             int s0 = task.State;
@@ -676,7 +681,7 @@ namespace CicodeSim.Vm
                         if (
                             used >= budget
                             || (maxOps != 0 && opsDone >= maxOps)
-                            || (!fullSlice && !fg && vm.OtherWork())
+                            || (!fullSlice && !fg && used > KernelMs)
                         )
                         {
                             if (fg)

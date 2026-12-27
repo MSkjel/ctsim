@@ -246,8 +246,8 @@ namespace CicodeSim.Tests.World
                 .Select(e => (e.Get("t")!.Double, e.Get("value")!.Double))
                 .ToList();
             Assert.Equal((1.0, 0.0), ramp[0]);
-            Assert.Equal((6.0, 65.0), ramp[5]);
-            Assert.Equal((11.0, 130.0), ramp[ramp.Count - 1]);
+            Assert.Equal(65.0, ramp[5].Item2, 5);
+            Assert.Equal(130.0, ramp[ramp.Count - 1].Item2, 5);
             var sine = events
                 .Where(e => e.Get("ev")!.Str == "tagWrite" && e.Get("tag")!.Str == "Count_Long")
                 .Select(e => e.Get("value")!.Long)

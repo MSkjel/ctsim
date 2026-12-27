@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using CicodeSim.Page;
 using CicodeSim.Tests.Page;
 using CicodeSim.Tests.World;
@@ -94,6 +95,7 @@ namespace CicodeSim.Tests.Builtins
             var page = In(1, "TaskNew", 1);
             var window = In(1, "TaskNew", 2);
             var main = In(0, "TaskNew", 1);
+            Assert.Equal(1, Call(s, "WinSelect", 0).I); // (the new window was the current one)
             Assert.Equal(0, Call(s, "_PageDisplay", "PageB").I); // window 0's page
             Assert.True(main.Done);
             Assert.False(page.Done || window.Done);
@@ -102,6 +104,37 @@ namespace CicodeSim.Tests.Builtins
             var free = CicodeSim.Compiled.Func0Table.Default.Lookup("WinFree")!;
             s.Run.Vm.Builtins!.Call(free.Index, sel, ArgList.Of());
             Assert.True(page.Done && window.Done);
+        }
+
+        [Fact]
+        public void TasksStartedTogetherKeepEachOthersChanges()
+        {
+            // both read the variable, work for a while and write it: the second starts where the
+            // first left it, as the runtime's does
+            var s = MakeData(build: pb =>
+            {
+                var f = pb.Function("Add").Begin().Load("Count_Long");
+                for (int i = 0; i < 3000; i++)
+                    f.ConstInt(1).Op("Pop");
+                f.ConstInt(1).Op("Add").Store("Count_Long").Ret().End();
+                pb.Function("Both")
+                    .Begin()
+                    .ConstStr("Add")
+                    .ConstStr("")
+                    .ConstInt(0)
+                    .Func("TaskNew", 3)
+                    .Op("Pop")
+                    .ConstStr("Add")
+                    .ConstStr("")
+                    .ConstInt(0)
+                    .Func("TaskNew", 3)
+                    .Op("Pop")
+                    .Ret()
+                    .End();
+            });
+            s.Call("Both");
+            s.Run.Scheduler.Run();
+            Assert.Equal(2, s.W.Tags.Get("Count_Long").I);
         }
 
         [Fact]
@@ -121,10 +154,15 @@ namespace CicodeSim.Tests.Builtins
                 Ret(pb, "Start", "TaskNew", "Go", "", 1);
             });
             s.W.Display!.Host = new Pages();
+            var started = new List<CicodeTask>();
+            s.Run.Scheduler.TaskAdded += task =>
+            {
+                if (task.Func?.Name == "Go")
+                    started.Add(task);
+            };
             Assert.Equal(0, Call(s, "_PageDisplay", "PageA").I);
-            long hnd = s.Result("Start").I;
-            var t = s.Run.Scheduler.Tasks[(int)hnd];
-            s.Run.Scheduler.Run();
+            Assert.True(s.Result("Start").I > 0); // its first turn runs inside the call
+            var t = Assert.Single(started);
             Assert.True(t.Done);
             Assert.Equal("page closed", t.HaltReason);
             Assert.Equal("PageB", s.W.Display.OpenWindow(0)!.Page!.Name);

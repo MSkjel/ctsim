@@ -106,7 +106,7 @@ namespace CicodeSim.Tests.Host
                         Assert.Equal("Menu and more", d222["text"].Str);
                         Assert.Equal((30L, 1L), (d222["args"]["length"].Long, d222["args"]["trunc"].Long));
                         var fi = d222["fontInfo"];
-                        Assert.Equal(0, fi["handle"].Long);
+                        Assert.True(fi["handle"].Long > 0);
                         Assert.True(fi["face"].Str.Length > 0 && fi["height"].Long > 0);
                     }
                 }
@@ -413,10 +413,10 @@ namespace CicodeSim.Tests.Host
                     {
                         c.Ok("ctsim/hello", Args(("client", "models"), ("models", true)));
                         c.Ok("ctsim/openPage", Args(("name", "Mixer")));
+                        // (its task waits for the drawing too)
                         c.Ok(
                             "ctsim/call",
-                            Args(("expr", "WinNewAt(\"!EnergyStartStop\", 40, 50, 1)"), ("timeoutMs", 30000)),
-                            40000
+                            Args(("expr", "WinNewAt(\"!EnergyStartStop\", 40, 50, 1)"), ("wait", false))
                         );
                         var want = c.WaitEvent("ctsim/modelWanted", e =>
                             e["page"].Str.Equals("!EnergyStartStop", StringComparison.OrdinalIgnoreCase)

@@ -116,6 +116,7 @@ namespace CicodeSim.Tests.Page
             Assert.Equal("Cluster1.Loops.Level", At(a, popup, "AssInfo", "PID_EQUIP", "AssFullName").S);
             Assert.DoesNotContain(a.Display.Pending, p => p.Arg == "PID_EQUIP");
             // Include's AssPage: numbered arguments ('1') for the window, then the page change
+            a.Display.Current = 0; // (the popup is it now)
             a.Vm.Call("AssPage", "!PID", "Loops.Temperature");
             Assert.Equal("Loops.Temperature", a.Display.Windows[0].Associations["1"].Tag);
         }

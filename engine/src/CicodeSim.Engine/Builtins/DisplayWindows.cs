@@ -15,7 +15,12 @@ namespace CicodeSim.Builtins
             DisplayBuiltins.Of(h).OpenWindow(DisplayBuiltins.Of(h).WindowOf(t));
 
         /// <summary>Select a window for the task (the current window).</summary>
-        internal static void Select(CicodeTask t, int window) => t.Data[TaskContext.WindowKey] = window;
+        internal static void Select(DisplayState d, CicodeTask t, int window)
+        {
+            t.Data[TaskContext.WindowKey] = window;
+            if (!t.Foreground)
+                d.Current = window;
+        }
 
         /// <summary>The messages the display built-ins write to the prompt line (the runtime's
         /// English texts).</summary>
@@ -87,7 +92,7 @@ namespace CicodeSim.Builtins
             long n = A.Short(A.I(a.Get(0)));
             if (n >= 0 && d.OpenWindow((int)n) != null)
             {
-                Select(t, (int)n);
+                Select(d, t, (int)n);
                 return W.I(cur);
             }
             return W.I(cur);
@@ -100,7 +105,7 @@ namespace CicodeSim.Builtins
             if (n >= 0 && d.OpenWindow(n) != null)
             {
                 d.Focus = n;
-                Select(t, n);
+                Select(d, t, n);
                 return 0;
             }
             Prompt(h, t, 0x370);
@@ -214,7 +219,7 @@ namespace CicodeSim.Builtins
                     d.Opened(nw);
                 DisplayPages.NoteShown(d, nw);
             }
-            Select(t, n);
+            Select(d, t, n);
             return n;
         }
 
@@ -460,12 +465,12 @@ namespace CicodeSim.Builtins
         [Builtin(
             "WinGetClicked",
             Doc = "1193979",
-            Notes = "The window last clicked with the left button: the focus window in the simulator (guess: viewers do not report clicks per window), -1 when none."
+            Notes = "The window the left button was pressed in last, -1 when there was none, it is closed or another window has the focus."
         )]
         private static Value WinGetClicked(SimHost h, CicodeTask t, ArgList a)
         {
             var d = DisplayBuiltins.Of(h);
-            return W.I(d.OpenWindow(d.Focus) != null ? d.Focus : -1);
+            return W.I(d.Clicked == d.Focus && d.OpenWindow(d.Clicked) != null ? d.Clicked : -1);
         }
 
         /// <summary>
@@ -509,30 +514,26 @@ namespace CicodeSim.Builtins
         [Builtin(
             "GetWinTitle",
             Doc = "1193972",
-            Notes = "The task's window's title (the page TITLE, else its name, or the WinTitle text), \"\" when the window is not open or shows no page."
+            Notes = "The task's window's title (the page TITLE, else its name, or the WinTitle text, which may be blank), \"\" when the window is not open, shows no page or is a pane of the workspace."
         )]
         private static Value GetWinTitle(SimHost h, CicodeTask t, ArgList a)
         {
             var w = Current(h, t);
-            if (w == null || w.Page == null)
+            if (w == null || w.Page == null || w.Docked)
                 return W.Empty;
-            string s =
-                w.Title.Length > 0
-                    ? w.Title
-                    : (w.Page.Record.Title.Length > 0 ? w.Page.Record.Title : w.Page.Name);
-            return W.S(s.Length > 255 ? s.Substring(0, 255) : s);
+            return W.S(w.Title.Length > 255 ? w.Title.Substring(0, 255) : w.Title);
         }
 
         [Builtin(
             "_WinTitle",
             Effects = "sets the task's window's title",
-            Errors = "256 the window is not open (returned)",
+            Errors = "256 the window is not open or a pane of the workspace (returned)",
             Notes = "Include's WinTitle(sTitle) calls it. The title stays until a page is displayed in the window (the page scan's title, waits on the flag it sets). Returns 0."
         )]
         private static Value WinTitle(SimHost h, CicodeTask t, ArgList a)
         {
             var w = Current(h, t);
-            if (w == null)
+            if (w == null || w.Docked)
                 return W.I(256);
             w.Title = A.S(a.Get(0));
             w.TitleSet = true; // +100 = 1: the page scan keeps it
@@ -703,10 +704,9 @@ namespace CicodeSim.Builtins
                     return 23; // SM_CYCAPTION
                 case 5:
                 case 6:
-                    return 1; // SM_CXBORDER / SM_CYBORDER
                 case 7:
                 case 8:
-                    return 3; // SM_CXDLGFRAME / SM_CYDLGFRAME
+                    return 3; // SM_CXDLGFRAME / SM_CYDLGFRAME (5 and 6 too, not the 1 of SM_CXBORDER)
                 case 11:
                 case 12:
                 case 13:

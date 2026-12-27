@@ -197,9 +197,9 @@ namespace CicodeSim.Tests.Builtins
             var e = Pending(s, "Tag");
             Assert.Equal(0, e.Target);
             Assert.Equal("Tank1_Temp", e.Tag);
-            // -3 = the caller's window
+            // -3 = the caller's window (a closed one: the current)
             Assert.Equal(0, At(s, 3, "Ass", -3, "Three", "Tank1_Level", 0).I);
-            Assert.Equal(3, Pending(s, "Three").Target);
+            Assert.Equal(0, Pending(s, "Three").Target);
         }
 
         [Fact]
@@ -318,10 +318,8 @@ namespace CicodeSim.Tests.Builtins
             // AssInfoEx is the same core
             Assert.Equal("C1.Plant.Tank1", C(s, "AssInfoEx", "?E?", "19").S);
             Assert.Equal(274, C(s, "AssInfoEx", "Missing", "0").Error);
-            // no window: '' and no error
-            var closed = At(s, 7, "AssInfo", "T", "0");
-            Assert.Equal("", closed.S);
-            Assert.Equal(0, closed.Error);
+            // no such window: the current one's
+            Assert.Equal("Tank1_Level", At(s, 7, "AssInfo", "T", "0").S);
         }
 
         // ------------------------------------------------------------------ AssGetProperty, AssScaleStr

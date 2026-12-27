@@ -182,6 +182,18 @@ namespace CicodeSim.Builtins
             return o;
         }
 
+        /// <summary>The port a server without one listens on (help: the port list; Alarm, I/O and
+        /// Report measured).</summary>
+        private static string DefaultPort(string type) =>
+            type switch
+            {
+                "Alarm" => "2080",
+                "IOServer" => "2082",
+                "Report" => "2084",
+                "Trend" => "2085",
+                _ => "",
+            };
+
         /// <summary>An I/O device of units.dbf by name (a ',P' / ',S' suffix ignored) or number.</summary>
         internal static DbfRowView? IoDevice(SimHost h, string device, string cluster)
         {
@@ -273,21 +285,24 @@ namespace CicodeSim.Builtins
         [Builtin(
             "ClusterStatus",
             Doc = "1070597",
-            Errors = "274 a server type other than 1, 2, 4, 8 (raised, -1)",
-            Notes = "-2 an unknown cluster, -1 no server of that type in it, else 2 (active and online: every simulated server is); 0 for a cluster ClusterDeactivate made inactive."
+            Errors = "274 a server type other than 1, 2, 4, 8 (raised, -1); 403 an unknown cluster (raised, -2)",
+            Notes = "-1 no server of that type in it, else 2 (active and online: every simulated server is); 0 for a cluster ClusterDeactivate made inactive."
         )]
         private static Value ClusterStatus(SimHost h, CicodeTask t, ArgList a)
         {
             string c = A.S(a.Get(0));
             long type = A.Short(A.I(a.Get(1)));
+            string? cl = FindCluster(h, c);
+            if (cl == null)
+            {
+                W.Raise(t, Codes.ClusterNotFound);
+                return W.I(-2);
+            }
             if (type != 1 && type != 2 && type != 4 && type != 8)
             {
                 W.Raise(t, Codes.InvalidArg);
                 return W.I(-1);
             }
-            string? cl = FindCluster(h, c);
-            if (cl == null)
-                return W.I(-2);
             foreach (var s in All(h))
                 if (TypeBit(s.Type) == type && C.IEq(s.Cluster, cl))
                     return W.I(RestTail.IsActive(h, cl) ? 2 : 0); // ClusterDeactivate
@@ -297,7 +312,7 @@ namespace CicodeSim.Builtins
         [Builtin(
             "ClusterIsActive",
             Doc = "1070593",
-            Errors = "274 an unknown cluster (raised, 0)",
+            Errors = "403 an unknown cluster (raised, 0)",
             Notes = "1: every configured cluster is active, unless ClusterDeactivate made it inactive (0)."
         )]
         private static Value ClusterIsActive(SimHost h, CicodeTask t, ArgList a)
@@ -305,7 +320,7 @@ namespace CicodeSim.Builtins
             string? cl = FindCluster(h, A.S(a.Get(0)));
             if (cl == null)
             {
-                W.Raise(t, Codes.InvalidArg);
+                W.Raise(t, Codes.ClusterNotFound);
                 return W.I(0);
             }
             return W.I(RestTail.IsActive(h, cl) ? 1 : 0); // ClusterDeactivate
@@ -329,7 +344,21 @@ namespace CicodeSim.Builtins
         }
 
         // ------------------------------------------------------------------ servers
-        private static string Info(SimHost h, CicodeTask t, string name, long type, string component)
+        /// <summary>The client connections of the process that is every server: its client part and its
+        /// alarm and trend servers keep one each to an alarm, trend and I/O server.</summary>
+        private static List<ServerDef> Connections(SimHost h, string type = "")
+        {
+            var o = new List<ServerDef>();
+            foreach (string kind in new[] { "Alarm", "Trend", "Report", "IOServer" })
+                if (type.Length == 0 || C.IEq(type, kind))
+                    foreach (var s in All(h))
+                        if (s.Type == kind)
+                            for (int i = kind == "Report" ? 1 : 0; i < 2; i++)
+                                o.Add(s);
+            return o;
+        }
+
+        private static string Info(SimHost h, CicodeTask t, string name, long type, string component, bool ex)
         {
             string n = CitectText.Trim(name);
             var ds = ProcessData.Of(h);
@@ -340,33 +369,34 @@ namespace CicodeSim.Builtins
                     case 0:
                         return "1"; // active
                     case 1:
-                        return "1"; // clients: this process
+                        return C.Inv(Connections(h, n).Count);
                     case 2:
                         return "0"; // attached to the primary
                     case 3:
                         return "1"; // connected
                     case 4:
-                        return C.IEq(n, "Alarm") ? "2" : ""; // alarm DB main
+                        if (C.IEq(n, "Alarm"))
+                            return "2"; // alarm DB main
+                        break;
                 }
+                W.Raise(t, Codes.InvalidArg);
                 return "";
             }
             if (C.IEq(n, "Client"))
             {
                 if (type == 0)
                     return ds.ComputerName;
-                if (component.Length > 0 && (type == 1 || type == 2))
+                if (IsComponent(component) && (type == 1 || type == 2))
                 {
-                    if (C.IEq(component, "IOServer"))
-                        return "";
-                    if (type == 2)
-                        return "";
-                    foreach (var s in All(h))
-                        if (C.IEq(s.Type, component))
-                            return s.Name;
+                    if (type == 1 && !C.IEq(component, "IOServer"))
+                        foreach (var s in All(h))
+                            if (C.IEq(s.Type, component))
+                                return s.Name;
                     return "";
                 }
-                if (component.Length > 0 && type == 3)
-                    return "Citect.ini";
+                if (type == 3)
+                    return ds.Ini.CitectIniPath ?? "Citect.ini";
+                W.Raise(t, Codes.InvalidArg);
                 return "";
             }
             if (C.IEq(n, "Server"))
@@ -376,26 +406,32 @@ namespace CicodeSim.Builtins
                     foreach (var s in All(h))
                         if (component.Length > 0 && C.IEq(s.Type, component))
                             return s.Name;
+                    if (component.Length == 0)
+                        W.Raise(t, ex ? Codes.InvalidArg : Codes.NotInVersion);
                     return "";
                 }
-                return type == 1 ? "1" : "";
+                if (type == 1)
+                    return C.Inv(Connections(h).Count);
+                W.Raise(t, Codes.InvalidArg);
+                return "";
             }
             if (CitectText.IsDigits(n))
             {
                 long k = C.Atol(n) % 100;
                 long ty = type % 100;
-                if (k != 0 && k != 1)
+                var all = Connections(h);
+                if (k >= all.Count)
                     return "";
                 switch (ty)
                 {
                     case 0:
-                        return component.Length > 0 ? component : "Alarm";
+                        return all[(int)k].Name + all[(int)k].Cluster;
                     case 1:
                         return h.World?.Users.Session.Name ?? "";
                     case 2:
                         return ds.ComputerName;
                     case 3:
-                        return C.Inv((long)Math.Truncate(h.World?.Users.Session.LoginTime ?? 0));
+                        return h.World?.Users.UserInfo(3) ?? "0";
                     case 4:
                     case 5:
                     case 6:
@@ -413,33 +449,28 @@ namespace CicodeSim.Builtins
         [Builtin(
             "ServerInfo",
             Doc = "1192416",
-            Errors = "274 an unknown name (raised, '')",
-            Notes = "One process that is every server: Alarm / Trend / Report 0 active '1', 1 clients '1', 2 primary '0', 3 connected '1', 4 (Alarm) '2' main; Client 0 the computer name; Server 1 '1'; a client number 0 / 1: 0 'Alarm', 1 the user, 2 the computer, 3 the login time, others '0'."
+            Errors = "274 an unknown name or type; 317 Server 0 (raised, '')",
+            Notes = "One process that is every server: Alarm / Trend / Report 0 active '1', 1 its client connections (Connections), 2 primary '0', 3 connected '1', 4 (Alarm) '2' main; Client 0 the computer name, 3 the Citect.ini's path; Server 1 every client connection; a connection's number: 0 its server's name and cluster, 1 the user, 2 the computer, 3 the login time, others '0'."
         )]
         private static Value ServerInfo(SimHost h, CicodeTask t, ArgList a) =>
-            W.S(C.Cut(Info(h, t, A.S(a.Get(0)), A.Short(A.I(a.Get(1))), "")));
+            W.S(C.Cut(Info(h, t, A.S(a.Get(0)), A.Short(A.I(a.Get(1))), "", false)));
+
+        private static bool IsComponent(string s) =>
+            C.IEq(s, "Alarm") || C.IEq(s, "Trend") || C.IEq(s, "Report") || C.IEq(s, "IOServer");
 
         [Builtin(
             "ServerInfoEx",
             Doc = "1192417",
             Blocking = true,
             Errors = "274 an unknown name or a component other than '', Alarm, Trend, Report, IOServer (raised, ''); 282 in foreground code (raised, '')",
-            Notes = "As ServerInfo with the component's answers (Client 1 the component's server name, 3 'Citect.ini'; Server 0 the component's server name); waits one turn."
+            Notes = "As ServerInfo with the component's answers (Client 1 the component's server name; Server 0 the component's server name); waits one turn."
         )]
         private static Value ServerInfoEx(SimHost h, CicodeTask t, ArgList a)
         {
             string name = A.S(a.Get(0));
             long type = A.Short(A.I(a.Get(1)));
             string comp = CitectText.Trim(A.S(a.Get(2)));
-            if (
-                comp.Length > 0
-                && !(
-                    C.IEq(comp, "Alarm")
-                    || C.IEq(comp, "Trend")
-                    || C.IEq(comp, "Report")
-                    || C.IEq(comp, "IOServer")
-                )
-            )
+            if (comp.Length > 0 && !C.IEq(CitectText.Trim(name), "Client") && !IsComponent(comp))
             {
                 W.Raise(t, Codes.InvalidArg);
                 return W.Empty;
@@ -449,7 +480,7 @@ namespace CicodeSim.Builtins
                 W.Raise(t, Codes.FgBlock);
                 return W.Empty;
             }
-            return W.BlockOneTurn(t, "ServerInfoEx", () => W.S(C.Cut(Info(h, t, name, type, comp))));
+            return W.BlockOneTurn(t, "ServerInfoEx", () => W.S(C.Cut(Info(h, t, name, type, comp, true))));
         }
 
         [Builtin(
@@ -493,14 +524,16 @@ namespace CicodeSim.Builtins
             "MODE",
             "NETADDR",
             "PORT",
+            "PRIMARY",
+            "STATUS",
         };
 
         [Builtin(
             "ServerBrowseOpen",
             Doc = "1192409",
             Blocking = true,
-            Errors = "282 in foreground code (raised, -1); 274 an unknown filter field (raised, -1)",
-            Notes = "The alarm, trend, report and I/O servers (NAME, TYPE: Alarm / Trend / Report / IOServer, COMMENT, CLUSTER, MODE, NETADDR, PORT), the Browse filter rules, sorted by NAME; sClusters limits the clusters."
+            Errors = "282 in foreground code (raised, -1); 413 an unknown filter field (raised, -1)",
+            Notes = "The alarm, trend, report and I/O servers (NAME, TYPE: Alarm / Trend / Report / I/O, COMMENT, CLUSTER, MODE, NETADDR, PORT), the Browse filter rules, sorted by NAME; sClusters limits the clusters."
         )]
         private static Value ServerBrowseOpen(SimHost h, CicodeTask t, ArgList a)
         {
@@ -514,7 +547,7 @@ namespace CicodeSim.Builtins
             var fl = Browse.Compile(A.S(a.Get(0)), "NAME");
             if (!Browse.FieldsKnown(fl, ServerFields))
             {
-                W.Raise(t, Codes.InvalidArg);
+                W.Raise(t, Codes.BrowseFieldNotFound);
                 return W.I(-1);
             }
             var cl = Browse.FieldSet(A.S(a.Get(2)));
@@ -527,12 +560,12 @@ namespace CicodeSim.Builtins
                     new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                     {
                         ["NAME"] = s.Name,
-                        ["TYPE"] = s.Type,
+                        ["TYPE"] = s.Type == "IOServer" ? "I/O" : s.Type,
                         ["COMMENT"] = s.Comment,
                         ["CLUSTER"] = s.Cluster,
                         ["MODE"] = s.Mode,
                         ["NETADDR"] = s.NetAddr,
-                        ["PORT"] = s.Port,
+                        ["PORT"] = s.Port.Length > 0 ? s.Port : DefaultPort(s.Type),
                     }
                 );
             }
@@ -569,16 +602,20 @@ namespace CicodeSim.Builtins
         [Builtin(
             "ServerBrowseGetField",
             Doc = "1192413",
-            Errors = "410 bad session; 412 no current record; 413 unknown field (raised, '' returned)"
+            Notes = "'' for a bad session, no current record or an unknown field, without an error."
         )]
         private static Value ServerBrowseGetField(SimHost h, CicodeTask t, ArgList a) =>
             Browse.GetField(h, t, a, "Server");
 
-        [Builtin("ServerBrowseNumRecords", Doc = "1192414", Errors = "410 bad session (raised, -1)")]
+        [Builtin("ServerBrowseNumRecords", Doc = "1192414", Notes = "A bad session: 0.")]
         private static Value ServerBrowseNumRecords(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Count(h, t, a, "Server");
 
-        [Builtin("ServerBrowseClose", Doc = "1192408", Errors = "410 bad session (returned)")]
+        [Builtin(
+            "ServerBrowseClose",
+            Doc = "1192408",
+            Errors = "410 bad session; 274 a handle below 0 (returned)"
+        )]
         private static Value ServerBrowseClose(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Close(h, t, a, "Server");
 

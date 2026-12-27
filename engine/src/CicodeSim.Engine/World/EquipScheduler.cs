@@ -1,14 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 
 namespace CicodeSim.World
 {
-    /// <summary>The equipment scheduler of a simulation.</summary>
+    /// <summary>The schedule items of a simulation (ScheduleItemAdd and the others).</summary>
     public sealed class EquipScheduler
     {
-        private static readonly ConditionalWeakTable<World, EquipScheduler> All =
-            new ConditionalWeakTable<World, EquipScheduler>();
         private const long Day = 864000000000L; // one day of FILETIME (100 ns)
 
         public sealed class Item
@@ -37,13 +34,6 @@ namespace CicodeSim.World
         private readonly object _lock = new object();
         private readonly List<Item> _items = new List<Item>();
         private long _next = 1;
-
-        public static EquipScheduler Of(World w)
-        {
-            var s = All.GetValue(w, _ => new EquipScheduler());
-            w.Equipment.ScheduledState = e => s.StateAt(e.Name, (long)w.Clock.NowFiletime());
-            return s;
-        }
 
         public long Add(
             string cluster,

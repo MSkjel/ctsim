@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using CicodeSim.Project;
 using CicodeSim.Values;
@@ -553,6 +554,12 @@ namespace CicodeSim.Builtins
             string fields = A.S(a.Get(1));
             var cl = Browse.FieldSet(a.Count > 2 ? A.S(a.Get(2)) : "");
             var all = All(h);
+            var ask = Browse.FieldSet(fields);
+            if (ask != null && all.Count > 0 && ask.Any(f => Field(h, db, all[0], f) == null))
+            {
+                W.Raise(t, Codes.BrowseFieldNotFound);
+                return W.I(-1);
+            }
             var m = new List<int>();
             for (int i = 0; i < all.Count; i++)
             {
@@ -601,7 +608,7 @@ namespace CicodeSim.Builtins
             "AlmBrowseOpen",
             Doc = "1033523",
             Blocking = true,
-            Errors = "282 in foreground code (raised, -1)",
+            Errors = "282 in foreground code; 413 an unknown requested field (raised, -1)",
             Notes = "A browse over every configured alarm (AlarmDb.All(); doc: 'browse all configured alarms'), the filter in AlarmDb's filter syntax ('AAA' = 'Tag=AAA'), sorted by NAME then TAG (doc: alphabetically by name). Fields as doc 1234473 where the simulated alarm server has them; times are the simulated clock's."
         )]
         private static Value AlmBrowseOpen(SimHost h, CicodeTask t, ArgList a) =>
@@ -629,7 +636,7 @@ namespace CicodeSim.Builtins
             "AlmBrowsePrev",
             Doc = "1033524",
             Blocking = true,
-            Errors = "410 bad session; 412 before the first record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 before the first record, which stays the current one; 282 in foreground code (returned)"
         )]
         private static Value AlmBrowsePrev(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "AlmBrowse", -1, true);
@@ -682,7 +689,7 @@ namespace CicodeSim.Builtins
             "AlmTagsPrev",
             Doc = "1033551",
             Blocking = true,
-            Errors = "410 bad session; 412 before the first record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 before the first record, which stays the current one; 282 in foreground code (returned)"
         )]
         private static Value AlmTagsPrev(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "AlmTags", -1, true);

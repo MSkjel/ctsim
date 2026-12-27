@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using CicodeSim.Project;
+using CicodeSim.Values;
 
 namespace CicodeSim.World
 {
@@ -120,6 +122,7 @@ namespace CicodeSim.World
         {
             Unit = unit;
             Tags = tags;
+            States = new EquipStates(this);
         }
 
         /// <summary>Lower-case name to definition (compile order, the first definition wins).</summary>
@@ -309,29 +312,27 @@ namespace CicodeSim.World
         /// 1105214): what the scheduler engine (and EquipSetProperty) sets, not in equip.dbf.</summary>
         public static readonly string[] RuntimeFieldNames = { "MODE", "STATE", "DRMODE" };
 
+        /// <summary>What the simulator was told of equipment that is not scheduled.</summary>
         private readonly Dictionary<(string, string), string> _runtime =
             new Dictionary<(string, string), string>();
+
+        /// <summary>The scheduled equipment.</summary>
+        public EquipStates States { get; }
+
+        /// <summary>The fields of a set, MODE first: it decides whose STATE counts.</summary>
+        internal static IEnumerable<KeyValuePair<string, JsonValue>> InSetOrder(JsonValue fields) =>
+            fields.Pairs.OrderBy(f => CitectText.Upper(f.Key) == "MODE" ? 0 : 1);
 
         public static bool IsRuntimeField(string? field) =>
             Array.IndexOf(RuntimeFieldNames, CitectText.Upper(CitectText.Trim(field ?? ""))) >= 0;
 
-        /// <summary>A runtime field of an equipment instance.</summary>
-        public string Runtime(EquipDef e, string field)
+        /// <summary>A runtime field of an equipment instance; null when it is not scheduled (and the
+        /// simulator was told nothing).</summary>
+        public string? Runtime(EquipDef e, string field)
         {
             string f = CitectText.Upper(CitectText.Trim(field));
-            if (_runtime.TryGetValue((e.Key, f), out string? v))
-                return v;
-            if (!Scheduled(e))
-                return "Unknown";
-            if (f != "STATE")
-                return "0";
-            // the state the simulation's scheduler gives it now (World.EquipScheduler), else DEFSTATE
-            return ScheduledState?.Invoke(e) ?? e.Get("DEFSTATE");
+            return States.Get(e, f) ?? (_runtime.TryGetValue((e.Key, f), out string? v) ? v : null);
         }
-
-        /// <summary>The scheduler's state of a scheduled equipment now (set by World.Scheduler
-        /// when a simulation has one), null = no schedule holds it.</summary>
-        public Func<EquipDef, string?>? ScheduledState;
 
         /// <summary>equip.dbf SCHEDULED is TRUE (any case; 1 too).</summary>
         public static bool Scheduled(EquipDef e)
@@ -340,22 +341,23 @@ namespace CicodeSim.World
             return s == "TRUE" || s == "1";
         }
 
-        /// <summary>Set a runtime field of an instance (no MODE check: EquipSetProperty makes
-        /// that one itself).</summary>
-        public void SetRuntime(EquipDef e, string field, string value) =>
-            _runtime[(e.Key, CitectText.Upper(CitectText.Trim(field)))] = value ?? "";
+        /// <summary>The simulator's own set of a runtime field (any state, in any mode): 0, or 274
+        /// for a field that is none or a MODE / DRMODE that is no number.</summary>
+        public int SetRuntime(EquipDef e, string? field, string? value)
+        {
+            if (!IsRuntimeField(field))
+                return 274;
+            string f = CitectText.Upper(CitectText.Trim(field!));
+            if (!States.Force(e, f, value ?? "", out int error))
+                _runtime[(e.Key, f)] = value ?? "";
+            return error;
+        }
 
-        /// <summary>Set a runtime field by equipment name: 0, 289 no such equipment, 274 a field
-        /// that is not a runtime field.</summary>
+        /// <summary><see cref="SetRuntime(EquipDef, string, string)"/> by name: 289 no such equipment.</summary>
         public int SetRuntime(string? name, string? field, string? value)
         {
             var e = Get(name);
-            if (e == null)
-                return 289;
-            if (!IsRuntimeField(field))
-                return 274;
-            SetRuntime(e, field!, value ?? "");
-            return 0;
+            return e == null ? 289 : SetRuntime(e, field, value);
         }
 
         /// <summary>The runtime fields of an instance now (field, value), MODE STATE DRMODE order.</summary>
@@ -363,7 +365,7 @@ namespace CicodeSim.World
         {
             var o = new List<(string, string)>();
             foreach (string f in RuntimeFieldNames)
-                o.Add((f, Runtime(e, f)));
+                o.Add((f, Runtime(e, f) ?? ""));
             return o;
         }
 

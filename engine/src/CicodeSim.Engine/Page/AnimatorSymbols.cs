@@ -101,11 +101,8 @@ namespace CicodeSim.Page
             return run.PlaceSymbol(an, reference, el, code);
         }
 
-        void ISymbolPlacer.SymbolMoved(Window w, int an, int dx, int dy)
-        {
-            if (w.Page?.Runtime is PageRun run && run.Window == w)
-                run.MoveSymbol(an, dx, dy);
-        }
+        bool ISymbolPlacer.SymbolMoved(Window w, int an, int dx, int dy) =>
+            w.Page?.Runtime is PageRun run && run.Window == w && run.MoveSymbol(an, dx, dy);
 
         void ISymbolPlacer.SymbolGone(Window w, int an)
         {

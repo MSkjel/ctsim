@@ -32,6 +32,68 @@ namespace CicodeSim.Tests.Compiler
             Assert.Equal(N("ZzTag"), LexerTests.Kv("ZzTag.1\\a", mode: "page")[0]);
         }
 
+        [Theory] // each as CtCmp32 8.50 stores it in the page's .RDB
+        [InlineData("?Unit?.", ".")]
+        [InlineData("?1?.", ".")]
+        [InlineData("?Unit?_x.", "_x.")]
+        [InlineData("Pump?n?.", ".")]
+        [InlineData("?Unit?..", "..")]
+        [InlineData("?Unit?..Level", "..Level")]
+        [InlineData("?Unit?..Level.v", "..Level.v")]
+        [InlineData("Pump?n?..Level", "..Level")]
+        [InlineData("?Unit?...Level", "...Level")]
+        [InlineData("?Unit?.Level.", ".Level.")]
+        [InlineData("?Unit?.Level..v", ".Level..v")]
+        [InlineData("?Unit?.1", ".1")]
+        [InlineData("?Unit?.1a", ".1a")]
+        public void NameCharactersAndDotsAfterAnAssociationAreOneName(string text, string suffix)
+        {
+            foreach (string field in new[] { text, "NOT( " + text + ")", text + "=1", "1+" + text + " * 2" })
+            {
+                Assert.Contains(LexerTests.Toks(field, mode: "page").toks, t => t.Text == text);
+                var f = new Parser(Lexer.Tokenize(field, null, "", "page"), mode: "page");
+                f.ParseExpressionField();
+                Assert.Empty(f.Diags);
+            }
+            var pf = new Parser(Lexer.Tokenize(text, null, "", "page"), mode: "page");
+            Assert.Equal(suffix, Assert.IsType<Assoc>(pf.ParseExpressionField()).Suffix);
+        }
+
+        [Theory]
+        [InlineData("Pump?n?", "Pump?n?", "")]
+        [InlineData("Pump?n?.Level", "Pump?n?", ".Level")]
+        [InlineData("Pump?n?_x.Level", "Pump?n?", "_x.Level")]
+        [InlineData("?n?_x", "n", "_x")]
+        public void AnAssociationKeepsTheTextBeforeIt(string text, string name, string suffix)
+        {
+            var a = Assert.IsType<Assoc>(
+                new Parser(Lexer.Tokenize(text, null, "", "page"), mode: "page").ParseExpressionField()
+            );
+            Assert.Equal((name, suffix), (a.Name, a.Suffix));
+        }
+
+        [Theory]
+        [InlineData("?Unit? .Level")] // a space before the dot
+        [InlineData("?Unit?. Level")] // or after it
+        [InlineData("?Unit?.(1)")]
+        [InlineData("?Unit?.AND 1")] // the name is '?Unit?.AND'
+        [InlineData("NOT(Unit.)")] // no association
+        [InlineData("Unit.")]
+        [InlineData("Unit..Level")]
+        public void OtherDotsAreErrors(string text)
+        {
+            var pf = new Parser(Lexer.Tokenize(text, null, "", "page"), mode: "page");
+            try
+            {
+                pf.ParseExpressionField();
+            }
+            catch (System.Exception)
+            {
+                return;
+            }
+            Assert.NotEmpty(pf.Diags);
+        }
+
         [Fact]
         public void CiFilePartsThatStartWithDigitsAreNoParts()
         {

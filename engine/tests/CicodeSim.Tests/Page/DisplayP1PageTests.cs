@@ -190,6 +190,122 @@ namespace CicodeSim.Tests.Page
             Assert.Contains(ex!, e => e.Context == "Visibility");
         }
 
+        private static long Ask(Animator a, string function, params int[] args)
+        {
+            var (code, prog) = Bytes(c =>
+            {
+                foreach (int x in args)
+                    c.ConstInt(x);
+                c.Func(function, args.Length).RetValue();
+            });
+            var t = a.Vm.TaskForBlock(code, prog, false, "cmd");
+            TaskContext.Set(t, 0, -1);
+            a.Vm.Run(t);
+            return t.Result!.Value.I;
+        }
+
+        [Fact]
+        public void AGroupMovesAndHidesWithItsObjects()
+        {
+            var a = Make();
+            var p = new PageFixture();
+            // 41 moves right by 50, 43 has a condition that hides it
+            p.Dyn(41, 0x0F, 40, ("MVX", p.ConstReal(50)), ("MVXMAXPT", 100L), ("VISIBLE", p.Const(0)));
+            p.Dyn(43, 0x0F, 40, ("VISIBLE", p.Const(1)));
+            DrawObject Obj(int an, int type, Rect at, int parent = 0)
+            {
+                var o = Draw.Obj(an, type, at);
+                o.PosX = at.L;
+                o.PosY = at.B;
+                o.Parent = parent;
+                return o;
+            }
+            var group = Obj(40, 0x08, new Rect(10, 10, 60, 60));
+            group.Children.AddRange(new[] { 41, 42, 43, 44 });
+            var line = Obj(45, 0x01, new Rect(300, 300, 310, 300));
+            line.Background = true;
+            Assert.Equal(
+                0,
+                a.Open(
+                    "TestPage",
+                    0,
+                    Draw.Model(
+                        group,
+                        Obj(41, 0x0F, new Rect(10, 10, 20, 20), 40),
+                        Obj(42, 0x0F, new Rect(30, 30, 60, 60), 40),
+                        Obj(43, 0x0F, new Rect(500, 500, 510, 510), 40),
+                        Obj(44, 0x1009, new Rect(70, 70, 71, 71), 40),
+                        line
+                    ),
+                    compiled: p.Build()
+                )
+            );
+            var d = a.Display;
+            var w = d.Windows[0];
+            var run = a.Run(0)!;
+            run.Scan();
+            AnObject O(int an) => w.Page!.Get(an)!;
+            (int, int, int, int)? Box(int an) =>
+                CicodeSim.Builtins.DisplayAns.Extent(d, w, O(an)) is Rect r ? (r.L, r.T, r.R, r.B) : null;
+            int dx = (int)run.State.Objects[41].Move![0];
+            Assert.True(dx > 0);
+            // the group covers what is drawn in it: not the Cicode object, not what never showed
+            Assert.Equal((29, 9, 61, 61), (Math.Max(29, Box(40)!.Value.Item1), 9, 61, 61));
+            Assert.Null(Box(43));
+            Assert.Null(Box(44));
+            var (gl, gt, gr, gb) = Box(40)!.Value;
+            // its top left corner goes to the point, its objects with it, the Cicode object stays
+            Assert.Equal(0, Ask(a, "DspAnMove", 40, 200, 300));
+            Assert.Equal((200, 300, 200 + gr - gl, 300 + gb - gt), Box(40));
+            Assert.Equal(29 + 200 - gl, Box(42)!.Value.Item1);
+            Assert.Equal((70, 71), CicodeSim.Builtins.DisplayAns.CurrentPos(d, w, O(44)));
+            run.Scan();
+            Assert.Equal(300, Box(40)!.Value.Item2);
+            // the viewer moves the group (and in it, what it holds)
+            Assert.Equal(200 - gl, run.State.Objects[40].MovedX);
+            Assert.Equal(
+                "[" + (200 - gl) + ",",
+                run.State.Objects[40]
+                    .ToJson()
+                    .Get("move")!
+                    .ToString()
+                    .Replace(" ", "")
+                    .Replace(".0", "")
+                    .Substring(0, 2 + (200 - gl).ToString().Length)
+            );
+            // an object moved in the group: the group's extent follows at the next scan, and the
+            // movement animation has its own axis back
+            var before = Box(40);
+            int left = Box(41)!.Value.Item1;
+            Assert.Equal(0, Ask(a, "DspAnMoveRel", 41, 400, 500));
+            Assert.Equal(left + 400, Box(41)!.Value.Item1);
+            Assert.Equal(before, Box(40));
+            int bottom = Box(41)!.Value.Item4;
+            run.Scan();
+            Assert.Equal(left, Box(41)!.Value.Item1);
+            Assert.Equal(bottom, Box(41)!.Value.Item4);
+            Assert.Equal(bottom, Box(40)!.Value.Item4);
+            // hidden: it keeps its place until it shows
+            var was = Box(42);
+            Assert.Equal(0, Ask(a, "DspShow", 42, 0));
+            Assert.Equal(274, Ask(a, "DspShow", 42, 0));
+            Assert.Equal(0, Ask(a, "DspAnMove", 42, 600, 700));
+            run.Scan();
+            Assert.Equal(was, Box(42));
+            Assert.False(run.State.Objects[42].Shown);
+            Assert.Equal(0, Ask(a, "DspShow", 42, 1));
+            Assert.Equal(599, Box(42)!.Value.Item1);
+            // a condition decides again at the next scan; what showed keeps its extent
+            Assert.Equal(0, Ask(a, "DspShow", 43, 1));
+            Assert.NotNull(Box(43));
+            run.Scan();
+            Assert.Equal(274, Ask(a, "DspShow", 43, 0));
+            Assert.NotNull(Box(43));
+            // a plain drawn line is no object of the page
+            Assert.Equal(274, Ask(a, "DspShow", 45, 0));
+            Assert.Equal(0, Ask(a, "DspGetAnFromPoint", 305, 300));
+        }
+
         [Fact]
         public void PageDisplayFromCicodeRunsThePageEvents()
         {

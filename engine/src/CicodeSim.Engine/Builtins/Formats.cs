@@ -427,29 +427,32 @@ namespace CicodeSim.Builtins
         [Builtin(
             "FmtSetFieldHnd",
             Doc = "1106157",
-            Errors = "269 bad handle; 266 bad field handle (raised and returned)"
+            Errors = "269 bad handle or field handle (raised and returned)"
         )]
         private static Value FmtSetFieldHnd(SimHost h, CicodeTask t, ArgList a)
         {
-            var fd = ByHnd(h, a, out var f);
+            var fd = ByHnd(h, a, out _);
             if (fd == null)
             {
-                int e = f == null ? Codes.BadHandle : Codes.FieldNotFound;
-                W.Raise(t, e);
-                return W.I(e);
+                W.Raise(t, Codes.BadHandle);
+                return W.I(Codes.BadHandle);
             }
             string d = A.S(a.Get(2));
             fd.Data = d.Length > fd.Width ? d.Substring(0, fd.Width) : d;
             return W.I(0);
         }
 
-        [Builtin("FmtGetFieldHnd", Doc = "1106152", Errors = "269 / 266 (raised, '' returned)")]
+        [Builtin(
+            "FmtGetFieldHnd",
+            Doc = "1106152",
+            Errors = "269 bad handle or field handle (raised, '' returned)"
+        )]
         private static Value FmtGetFieldHnd(SimHost h, CicodeTask t, ArgList a)
         {
-            var fd = ByHnd(h, a, out var f);
+            var fd = ByHnd(h, a, out _);
             if (fd == null)
             {
-                W.Raise(t, f == null ? Codes.BadHandle : Codes.FieldNotFound);
+                W.Raise(t, Codes.BadHandle);
                 return W.Empty;
             }
             return W.S(fd.Data);
@@ -458,19 +461,14 @@ namespace CicodeSim.Builtins
         [Builtin(
             "FmtFieldHnd",
             Doc = "1106149",
-            Errors = "269 bad handle; 266 unknown field (raised, -1)",
+            Errors = "266 bad handle or unknown field (raised, -1)",
             Notes = "The field's index (0-based)."
         )]
         private static Value FmtFieldHnd(SimHost h, CicodeTask t, ArgList a)
         {
             var f = Fmt(h, a.Get(0));
-            if (f == null)
-            {
-                W.Raise(t, Codes.BadHandle);
-                return W.I(-1);
-            }
-            var fd = f.Field(A.S(a.Get(1)));
-            if (fd == null)
+            var fd = f?.Field(A.S(a.Get(1)));
+            if (f == null || fd == null)
             {
                 W.Raise(t, Codes.FieldNotFound);
                 return W.I(-1);
@@ -523,26 +521,26 @@ namespace CicodeSim.Builtins
         [Builtin(
             "FmtGetFieldName",
             Doc = "1106153",
-            Errors = "269 bad handle or field (raised, '' returned)"
+            Errors = "269 bad handle; 266 bad field (raised, '' returned)"
         )]
         private static Value FmtGetFieldName(SimHost h, CicodeTask t, ArgList a)
         {
-            var fd = ByHnd(h, a, out _);
+            var fd = ByHnd(h, a, out var f);
             if (fd == null)
             {
-                W.Raise(t, Codes.BadHandle);
+                W.Raise(t, f == null ? Codes.BadHandle : Codes.FieldNotFound);
                 return W.Empty;
             }
             return W.S(fd.Name);
         }
 
-        [Builtin("FmtGetFieldWidth", Doc = "1106154", Errors = "269 bad handle or field (raised, -1)")]
+        [Builtin("FmtGetFieldWidth", Doc = "1106154", Errors = "269 bad handle; 266 bad field (raised, -1)")]
         private static Value FmtGetFieldWidth(SimHost h, CicodeTask t, ArgList a)
         {
-            var fd = ByHnd(h, a, out _);
+            var fd = ByHnd(h, a, out var f);
             if (fd == null)
             {
-                W.Raise(t, Codes.BadHandle);
+                W.Raise(t, f == null ? Codes.BadHandle : Codes.FieldNotFound);
                 return W.I(-1);
             }
             return W.I(fd.Width);

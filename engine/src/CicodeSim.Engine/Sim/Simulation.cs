@@ -145,6 +145,7 @@ namespace CicodeSim.Sim
         public bool Foreground;
         public int HaltCode;
         public string HaltReason = "";
+        public bool Closed;
         public bool Paused;
         public string StopReason = "";
         public int Line;
@@ -162,6 +163,7 @@ namespace CicodeSim.Sim
                 Foreground = t.Foreground,
                 HaltCode = t.HaltCode,
                 HaltReason = t.HaltReason,
+                Closed = t.Closed,
                 Paused = t.Pause,
                 StopReason = t.StopReason,
                 Line = t.Line,
@@ -181,6 +183,8 @@ namespace CicodeSim.Sim
                 o.Set("haltCode", JsonValue.Of(HaltCode));
                 o.Set("haltReason", HaltReason);
             }
+            if (Closed)
+                o.Set("closed", JsonValue.Of(true));
             if (Paused)
                 o.Set("stopReason", StopReason);
             return o;
@@ -599,6 +603,7 @@ namespace CicodeSim.Sim
             {
                 World.Start();
                 Reports.Start(Host, Vm);
+                EquipActions.Start(Host, Vm);
             }
             UserDir = FindUserDir(dir);
             Install = Project.Install.Current;
@@ -1433,7 +1438,7 @@ namespace CicodeSim.Sim
 
         private void OnTaskEnded(CicodeTask t)
         {
-            if (t.State == TaskState.Halt && t.HaltCode == 0 && !t.NoDebug)
+            if (t.State == TaskState.Halt && t.HaltCode == 0 && !t.NoDebug && !t.Closed)
                 Emit(
                     t.HaltReason.Contains("not simulated") ? "warning" : "error",
                     "task "
@@ -1979,7 +1984,11 @@ namespace CicodeSim.Sim
                             || !seen.Add(tk.Tag)
                         )
                             continue;
-                        if (tags.Lookup(tk.Tag) != null)
+                        if (
+                            HasAssociation(tk.Tag)
+                            || tags.Lookup(tk.Tag) != null
+                            || unit.TagDefined(tk.Tag).defined // an alarm's property
+                        )
                             continue;
                         var at = names.Find(n =>
                             string.Equals(
@@ -2125,6 +2134,13 @@ namespace CicodeSim.Sim
             );
         }
 
+        /// <summary>'?Equip?.Item': the page's association gives the rest of the name.</summary>
+        private static bool HasAssociation(string name)
+        {
+            int q = name.IndexOf('?');
+            return q >= 0 && name.IndexOf('?', q + 1) > 0;
+        }
+
         private static string Kind(Compiler.Semantics.NameUse u) =>
             u.Role == Compiler.Semantics.NameRole.Page ? "page" : "tag";
 
@@ -2189,7 +2205,9 @@ namespace CicodeSim.Sim
             if (memo != null && memo.TryGetValue(key, out bool known))
                 return known;
             bool missing;
-            if (page)
+            if (HasAssociation(name))
+                missing = false;
+            else if (page)
                 missing = !Pages.PageExists(name);
             else if (!ReferenceEquals(src, Live.Source) && src.Unit.TagDefined(name).defined)
                 // a tag added since the simulation started
@@ -2245,6 +2263,8 @@ namespace CicodeSim.Sim
                     Emit("info", msg, kind: "simulator");
                 task = Vm.TaskForCall(fn, vals, false, null, taskName ?? fn.Name);
             }
+            else if (World.Unit.IsLabelCall(name))
+                task = Reports.ExpressionTask(Host, Vm, expr, taskName ?? name);
             else
             {
                 var b = Vm.Table.Lookup(name);

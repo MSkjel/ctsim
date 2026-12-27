@@ -397,7 +397,14 @@ namespace CicodeSim.Builtins
                     W.Raise(t, Codes.BrowseFieldNotFound);
                     return W.I(-1);
                 });
-            var cl = Browse.FieldSet(a.Count > 2 ? A.S(a.Get(2)) : "");
+            string clusters = a.Count > 2 ? A.S(a.Get(2)) : "";
+            if (Browse.UnknownCluster(h, clusters))
+                return W.BlockOneTurn(t, "TrnBrowseOpen", () =>
+                {
+                    W.Raise(t, Codes.ClusterNotFound);
+                    return W.I(-1);
+                });
+            var cl = Browse.FieldSet(clusters);
             // the session holds indexes into the World's catalogue, not copies
             var all = TrendTags.Of(h.World).List();
             Func<int, string, string?> get = (i, f) => BrowseField(h, all[i], f);
@@ -436,7 +443,7 @@ namespace CicodeSim.Builtins
             "TrnBrowsePrev",
             Doc = "1193814",
             Blocking = true,
-            Errors = "410 bad session; 412 before the first record; 282 in foreground code (returned)"
+            Errors = "410 bad session; 412 before the first record, which stays the current one; 282 in foreground code (returned)"
         )]
         private static Value TrnBrowsePrev(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Move(h, t, a, "Trn", -1, true);
@@ -444,16 +451,20 @@ namespace CicodeSim.Builtins
         [Builtin(
             "TrnBrowseGetField",
             Doc = "1193810",
-            Errors = "410 bad session; 412 no current record; 413 unknown field (raised, '' returned)"
+            Errors = "410 bad session; 256 no records; 428 no current record; 413 unknown field (raised, '' returned)"
         )]
         private static Value TrnBrowseGetField(SimHost h, CicodeTask t, ArgList a) =>
             Browse.GetField(h, t, a, "Trn");
 
-        [Builtin("TrnBrowseNumRecords", Doc = "1193812", Errors = "410 bad session (raised, -1)")]
+        [Builtin("TrnBrowseNumRecords", Doc = "1193812", Notes = "A bad session: 0.")]
         private static Value TrnBrowseNumRecords(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Count(h, t, a, "Trn");
 
-        [Builtin("TrnBrowseClose", Doc = "1193808", Errors = "410 bad session (returned)")]
+        [Builtin(
+            "TrnBrowseClose",
+            Doc = "1193808",
+            Errors = "410 bad session; 274 a handle below 0 (returned)"
+        )]
         private static Value TrnBrowseClose(SimHost h, CicodeTask t, ArgList a) =>
             Browse.Close(h, t, a, "Trn");
 
@@ -593,9 +604,9 @@ namespace CicodeSim.Builtins
             }
             string eq = SchdArg(a, 0);
             var (from, to) = SchdWindow(h, a, 1);
-            var rows = CicodeSim
-                .World.EquipScheduler.Of(h.World)
-                .Rows(from, to, it => string.Equals(it.Equipment, eq, StringComparison.OrdinalIgnoreCase));
+            var rows = h.World.Scheduler.Rows(from, to, it =>
+                string.Equals(it.Equipment, eq, StringComparison.OrdinalIgnoreCase)
+            );
             return Browse.OpenRows(
                 h,
                 t,
@@ -680,7 +691,7 @@ namespace CicodeSim.Builtins
                 return W.I(-1);
             }
             var (from, to) = SchdWindow(h, a, 0);
-            var rows = CicodeSim.World.EquipScheduler.Of(h.World).Rows(from, to, _ => true);
+            var rows = h.World.Scheduler.Rows(from, to, _ => true);
             return Browse.OpenRows(
                 h,
                 t,

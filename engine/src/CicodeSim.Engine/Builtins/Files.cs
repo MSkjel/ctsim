@@ -523,9 +523,12 @@ namespace CicodeSim.Builtins
                 t.RaiseError(Codes.FgBlock, true);
                 return W.I(0);
             }
-            string full = FullName(h, A.S(a.Get(0)));
+            string asked = A.S(a.Get(0));
+            string full = FullName(h, asked);
             var sb = h.Sandbox;
-            bool yes = sb.FileExists(full) || (!Sandbox.HasWildcard(full) && sb.FolderVisible(full));
+            bool yes =
+                asked.Length > 0
+                && (sb.FileExists(full) || (!Sandbox.HasWildcard(full) && sb.FolderVisible(full)));
             return W.BlockOneTurn(t, "FileExist", () => W.I(yes ? 1 : 0));
         }
 
@@ -548,7 +551,7 @@ namespace CicodeSim.Builtins
             FolderAndName(full, out string folder, out string name);
             var sb = h.Sandbox;
             var found = sb.Find(folder, name);
-            bool fail = found.Count == 0;
+            bool fail = !found.Exists(f => !f.IsFolder);
             foreach (var f in found)
             {
                 if (f.IsFolder)

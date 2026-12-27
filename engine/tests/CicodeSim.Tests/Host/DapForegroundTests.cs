@@ -53,7 +53,7 @@ namespace CicodeSim.Tests.Host
                 var c = rig.Client;
                 int line = LineOf("AlmFilter = \"Equipment=\" + EquipName;");
                 long tid = StopInPageCode(rig, line);
-                Assert.NotNull(rig.Sim.HeldBy);
+                Assert.True(Held(rig));
                 // the held task is a thread the client can ask about
                 Assert.Contains(c.Ok("threads")["threads"].Items, t => t["id"].Long == tid);
                 var f0 = c.Ok("stackTrace", Args(("threadId", tid)))["stackFrames"].Items[0];
@@ -156,11 +156,15 @@ namespace CicodeSim.Tests.Host
                 rig.Sim.Post(() => rig.Sim.Pages.OpenForScenario(0, "Mixing_L3"));
                 // (ExampleSA's background tasks stop on their own errors too)
                 c.WaitEvent("stopped", s => s["reason"].Str == "exception" && s["threadId"].Long == -1);
-                Assert.NotNull(rig.Sim.HeldBy);
+                Assert.True(Held(rig));
                 c.Ok("disconnect", null, 10000);
                 SimTestUtil.Until(rig.Sim, () => rig.Sim.HeldBy == null, 10000, "the hold to end");
             }
         }
+
+        /// <summary>The page code is held (the event of a stop comes a moment before).</summary>
+        private static bool Held(DapRig rig) =>
+            System.Threading.SpinWait.SpinUntil(() => rig.Sim.HeldBy != null, 5000);
 
         private static JsonValue List(params string[] names)
         {
@@ -176,7 +180,7 @@ namespace CicodeSim.Tests.Host
             using (var rig = new DapRig(project: SimCorpus.Example))
             {
                 StopInPageCode(rig, LineOf("AlmFilter = \"Equipment=\" + EquipName;"));
-                Assert.NotNull(rig.Sim.HeldBy);
+                Assert.True(Held(rig));
                 rig.Client.Ok("disconnect", null, 10000);
                 SimTestUtil.Until(rig.Sim, () => rig.Sim.HeldBy == null, 10000, "the hold to end");
             }

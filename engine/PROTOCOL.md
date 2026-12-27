@@ -124,7 +124,7 @@ it), written atomically and removed when the server ends. `<id>` = `<pid>-<8 hex
  "mode": "serve", "project": "C:\\...\\User\\ExampleSA",
  "projectName": "ExampleSA", "root": "ExampleSA", "rootReason": "self", "roots": ["ExampleSA"],
  "user": "C:\\...\\User", "install": "C:\\...", "installation": {INSTALLATION},
- "version": "0.0.1.0", "protocolRevision": 32, "commit": "...", "buildTime": "...", "started": "..."}
+ "version": "0.0.1.0", "protocolRevision": 33, "commit": "...", "buildTime": "...", "started": "..."}
 ```
 
 - `processStart`: the process start time as a UTC FILETIME.
@@ -152,6 +152,9 @@ source asks this and says "build the engine again" instead of using an old one. 
 changes what one relies on. A client asks for the revision it needs and won't attach to a server
 with a lower one (a missing field counts as revision 0). What each revision brought:
 
+- 34: checkExpression has the kind `range`, and an unknown property of an alarm is a warning, not an error.
+  A page object's `move` includes `DspAnMove`'s offset.
+- 33: checkExpression's kind `display`.
 - 32: `serve --private` and `--exit-when-idle`; `ctsim/fillTrendHistory` in place of the option
   `seedTrendHistory`; checkExpression and checkFunctions follow the files on disk, mark warnings
   `simulated` and refuse a `project` the simulation doesn't hold; a file that cannot be read has an
@@ -197,7 +200,7 @@ Body:
  "unit": [{"name": "ExampleSA", "dir": "..."}],
  "user": "C:\\...\\User", "install": "C:\\...", "installation": {INSTALLATION},
  "functions": 1869, "compile": "changed", "notes": ["..."], "loadMs": 207,
- "server": "ctsim", "version": "0.0.1.0", "protocolRevision": 32, "commit": "...",
+ "server": "ctsim", "version": "0.0.1.0", "protocolRevision": 33, "commit": "...",
  "buildTime": "...", "protocol": "ctsim/0", "id": "14892-ac9427cc",
  "pid": 14892, "mode": "serve", "pipe": "...", "transport": "pipe", "address": "...",
  "clock": {CLOCK}, "debugger": false, "clients": 2, "user": {USER},
@@ -437,7 +440,8 @@ changes on failure.
 
 ### ctsim/setEquipment `{name, fields}`
 
-Set an equipment's runtime fields `{MODE?, STATE?, DRMODE?}` (any case, values as text). Body
+Set an equipment's runtime fields `{MODE?, STATE?, DRMODE?}` (any case, values as text). Unlike
+EquipSetProperty, it takes any STATE in any MODE; the STATE stays until MODE is set again. Body
 `{"name", "fields": {"MODE", "STATE", "DRMODE"}}`. Failures use EquipSetProperty's codes: 289
 unknown equipment, 274 bad field or value.
 
@@ -465,9 +469,9 @@ equipment or page.
 
 Every equipment instance with its runtime fields as EquipGetProperty answers them:
 `{"total", "start", "equipment": [{"name", "type", "MODE", "STATE", "DRMODE", "scheduled"}]}`.
-Unless set, an unscheduled equipment answers `Unknown` for all three (as the runtime does); a
-scheduled one gives MODE and DRMODE `0` and the scheduler's current STATE. `filter` applies to the
-name.
+Unless set, an unscheduled equipment's three are empty (EquipGetProperty raises 289 for it). A
+scheduled one gives DRMODE `0`, the scheduler's current STATE and MODE `0`, or `1` below an
+equipment in MODE `2`. `filter` applies to the name.
 
 ### ctsim/checkExpression `{text, kind? = "expression", project?}`
 
@@ -475,8 +479,10 @@ Compile a page field's text as the page compiler would, running nothing. The pro
 its files are now: tags and .ci files changed since the simulation started count, while the
 running program keeps what it was started with (for a changed file that cannot be read, the last text read counts).
 
-`kind`: `expression` or `command`. `project`: the page's project (default the simulation's), by its
-name or its folder's: any project the simulation compiles, so one server checks the pages of the
+`kind`: `expression`, `range` (the expression of a movement, size, rotation, level or gradient, which
+may end in its range: `Level^(0,50)`), `display` (the expression of a display value, which may end in
+one too, and may be a timestamp or a quality) or `command`. `project`: the page's project (default
+the simulation's), by its name or its folder's: any project the simulation compiles, so one server checks the pages of the
 root and of every project it includes. Another project fails the request, with the names it holds.
 
 `{"ok": true, "errors": [], "warnings": []}`, or `{"ok": false, "errors": [{"code": 2064, "name":
@@ -531,7 +537,8 @@ are read as they are now, as in checkExpression; texts of `ctsim/reload {file, t
 ### ctsim/call `{expr, wait? = true, timeoutMs? = 0, window?}`
 
 `expr` is one call with literal arguments, as CtAPI's ctCicode takes it (a user function, its
-arguments converted by parameter type, else a built-in). It runs as a background task in display
+arguments converted by parameter type, else a built-in); a call of a label with arguments
+(`IfDef(...)`) is compiled as a page's expression is. It runs as a background task in display
 window `window` (default 0). The response comes when the task ends, after `timeoutMs` (then
 `"timedOut": true` and the task runs on), or at once with `wait: false`.
 
@@ -605,8 +612,9 @@ follow their functions. Nothing compiles with `--compile none`.
 ### ctsim/tasks `{}`
 
 `{"tasks": [TASK]}`, `TASK` = `{"task", "name", "function", "state", "foreground"}`, plus
-`haltCode` / `haltReason` for halted tasks and `stopReason` for debugger stops. States: Run, Wait,
-Sleep, Halt, Stop, Ready, RunExec, Dead.
+`haltCode` / `haltReason` for halted tasks, `closed` for one halted because its page or window
+closed (no error, no `ctsim/log`) and `stopReason` for debugger stops. States: Run, Wait, Sleep,
+Halt, Stop, Ready, RunExec, Dead.
 
 ### ctsim/profile `{action? = "get", top? = 100, tree? = false}`
 
@@ -739,7 +747,8 @@ and the page starts without one.
 When a viewer said `models: true` and Cicode displays a page without a drawing summary (PageDisplay,
 WinNew / WinNewAt, AssPopUp, PageBack ...), the engine sends `ctsim/modelWanted {"window", "page",
 "path"}` and holds the page's start: it's shown (`hasModel` false) but its open events and scans
-wait until a `ctsim/pageModel` arrives or 20 s pass. A held page closed before then starts first,
+wait until a `ctsim/pageModel` arrives or 20 s pass. The task that displayed it waits too: its next
+line may look up the page's objects. A held page closed before then starts first,
 so its entry code runs before its exit. Pages a viewer already sent a drawing for aren't held.
 
 ### Window pictures
@@ -851,7 +860,8 @@ The current windowsChanged body.
 
 Field names match ctgedit's `ObjectState` (fields may be added, never renamed). Null means not
 animated. Units are page pixels and degrees clockwise; colours are 0x00RRGGBB (high byte 0xFF =
-transparent), resolved for the flash phase `flashOn`. `disable_style` 1..5;
+transparent), resolved for the flash phase `flashOn`. `move` is the movement animation's offset and
+`DspAnMove`'s together (a group's moves what is in it). `disable_style` 1..5;
 `fill_level_direction` 0 up, 1 down, 2 left, 3 right; `symbol_state` the shown state's index.
 
 - `indication`: `bad`, `uncertain`, `error`, `override`, `inhibit` or null (null with

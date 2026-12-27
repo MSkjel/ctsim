@@ -128,8 +128,8 @@ namespace CicodeSim.Compiler.Semantics
             return o;
         }
 
-        /// <summary>Variable tag names (name key) to type code, plus equipment names ('@' + key,
-        /// type ANY) and alarm tags ('!' + key, type ANY).</summary>
+        /// <summary>Variable tags (name key) and their Equip.Item references ('.' + key) to type code,
+        /// plus alarm tags and theirs ('!' + key, '!.' + key) to their kind (AlarmProps).</summary>
         public Dictionary<string, int> Tags()
         {
             if (_tags != null)
@@ -137,39 +137,53 @@ namespace CicodeSim.Compiler.Semantics
             var o = new Dictionary<string, int>(StringComparer.Ordinal);
             if (!string.IsNullOrEmpty(Folder))
             {
-                foreach (var r in Unit0.Rows(Unit0.Find(Folder!, "variable.dbf"), new[] { "NAME", "TYPE" }))
+                void Add(string prefix, string name, int type)
                 {
-                    string n = CitectText.Trim(r[0]);
+                    string n = CitectText.Trim(name);
                     if (n.Length == 0)
-                        continue;
-                    string k = Lexer.NameKey(n);
+                        return;
+                    string k = prefix + Lexer.NameKey(n);
                     if (!o.ContainsKey(k))
-                        o[k] = Unit0.TagType(r[1], Ast.Any);
+                        o[k] = type;
                 }
-                foreach (var r in Unit0.Rows(Unit0.Find(Folder!, "equip.dbf"), new[] { "NAME" }))
+                void AddItem(string prefix, string equip, string item, int type)
                 {
-                    string n = CitectText.Trim(r[0]);
-                    if (n.Length == 0)
-                        continue;
-                    string k = "@" + Lexer.NameKey(n);
-                    if (!o.ContainsKey(k))
-                        o[k] = Ast.Any;
+                    equip = CitectText.Trim(equip);
+                    item = CitectText.Trim(item);
+                    if (equip.Length > 0 && item.Length > 0)
+                        Add(prefix, equip + "." + item, type);
+                }
+                foreach (
+                    var r in Unit0.Rows(
+                        Unit0.Find(Folder!, "variable.dbf"),
+                        new[] { "NAME", "TYPE", "EQUIP", "ITEM" }
+                    )
+                )
+                {
+                    int type = Unit0.TagType(r[1], Ast.Any);
+                    Add("", r[0], type);
+                    AddItem(".", r[2], r[3], type);
                 }
                 foreach (string table in CompileUnit.AlarmTables)
+                foreach (var r in Unit0.Rows(Unit0.Find(Folder!, table), new[] { "TAG", "EQUIP", "ITEM" }))
                 {
-                    foreach (var r in Unit0.Rows(Unit0.Find(Folder!, table), new[] { "TAG" }))
-                    {
-                        string n = CitectText.Trim(r[0]);
-                        if (n.Length == 0)
-                            continue;
-                        string k = "!" + Lexer.NameKey(n);
-                        if (!o.ContainsKey(k))
-                            o[k] = Ast.Any;
-                    }
+                    int kind = AlarmProps.KindOf(table);
+                    bool item = CitectText.Trim(r[1]).Length > 0 && CitectText.Trim(r[2]).Length > 0;
+                    Add("!", r[0], item ? kind | AlarmProps.HasItem : kind);
+                    AddItem("!.", r[1], r[2], kind);
                 }
             }
             _tags = o;
             return o;
+        }
+
+        /// <summary>The clusters of the project (cluster.dbf), by name key.</summary>
+        public IEnumerable<string> Clusters()
+        {
+            if (string.IsNullOrEmpty(Folder))
+                yield break;
+            foreach (var r in Unit0.Rows(Unit0.Find(Folder!, "cluster.dbf"), new[] { "NAME" }))
+                yield return Lexer.NameKey(CitectText.Trim(r[0]));
         }
 
         public override string ToString() => Name;
@@ -622,6 +636,7 @@ namespace CicodeSim.Compiler.Semantics
 
         /// <summary>The GLOBAL keys in declaration order.</summary>
         public readonly List<string> GlobalOrder = new List<string>();
+        public readonly HashSet<string> Clusters = new HashSet<string>(StringComparer.Ordinal);
         public readonly Dictionary<string, VarRef> Locvars = new Dictionary<string, VarRef>(
             StringComparer.Ordinal
         );
@@ -771,6 +786,8 @@ namespace CicodeSim.Compiler.Semantics
                 foreach (var kv in p.Tags())
                     if (!Tags.ContainsKey(kv.Key))
                         Tags[kv.Key] = kv.Value;
+                foreach (var p in Projects)
+                    Clusters.UnionWith(p.Clusters());
             }
             Parse();
             Declare();
@@ -1182,31 +1199,108 @@ namespace CicodeSim.Compiler.Semantics
             return (null, Func0.Get(key));
         }
 
+        /// <summary>The warning for a name that is not <see cref="TagDefined"/>: W1011 when it ends in a
+        /// property some alarm has (the alarm may come later), else W1007; 0 = none.</summary>
+        public int UndefinedCode(string name)
+        {
+            string[] parts = Lexer.NameKey(name).Split('.');
+            int n = parts.Length;
+            if (n > 2 && parts[n - 1] == "v" && AlarmProps.Types.ContainsKey(parts[n - 2]))
+                return Tags.TryGetValue("!" + parts[n - 3], out int of) && of < AlarmProps.None ? 1007 : 0;
+            if (n < 2 || !AlarmProps.Types.ContainsKey(parts[n - 1]))
+                return 1007;
+            if (Tags.TryGetValue("!" + parts[n - 2], out int kind))
+                return (kind & AlarmProps.HasItem) != 0 || kind == AlarmProps.None ? 1011 : 1007;
+            for (int i = 0; i < n - 2; i++)
+                if (Tags.ContainsKey("!." + string.Join(".", parts, i, n - 1 - i)))
+                    return 1007;
+            return 1011;
+        }
+
         /// <summary>Whether <paramref name="name"/> (a bare / dotted tag or Equip.Item reference) is
-        /// a variable tag or equipment item of the unit, and its type (ANY when not known).</summary>
-        public (bool defined, int type) TagDefined(string name)
+        /// a variable tag or equipment item of the unit, and its type (ANY when not known).
+        /// <paramref name="whole"/>: the tag or the item itself, nothing after it.</summary>
+        public (bool defined, int type) TagDefined(string name, bool whole = false)
         {
             if (Tags.Count == 0)
                 return (false, Ast.Any);
-            string[] parts = name.Split('.');
-            string k = Lexer.NameKey(parts[0]);
-            if (parts.Length == 1)
-                return Tags.TryGetValue(k, out int t) ? (true, t) : (false, Ast.Any);
-            string full = Lexer.NameKey(name);
-            if (Tags.TryGetValue(full, out int tf))
-                return (true, tf);
-            if (Tags.ContainsKey(k) || Tags.ContainsKey("!" + k))
-                return (true, Ast.Any); // Tag.Field, Alarm.Field
-            if (parts.Length > 1 && Tags.ContainsKey(Lexer.NameKey(parts[1])))
-                return (true, Ast.Any); // Cluster.Tag.Field
-            for (int i = parts.Length - 1; i > 0; i--) // Equip.Item[.ExtItem]
-                if (Tags.ContainsKey("@" + Lexer.NameKey(string.Join(".", parts, 0, i))))
-                    return (true, Ast.Any);
-            return (false, Ast.Any);
+            string[] parts = Lexer.NameKey(name).Split('.');
+            var found = DefinedFrom(parts, 0, whole);
+            if (!found.defined && parts.Length > 1 && (Clusters.Count == 0 || Clusters.Contains(parts[0])))
+            {
+                var inCluster = DefinedFrom(parts, 1, whole);
+                if (inCluster.defined)
+                    return inCluster;
+            }
+            return found;
+        }
+
+        private (bool defined, int type) DefinedFrom(string[] parts, int from, bool whole)
+        {
+            string k = parts[from];
+            var found = (defined: false, type: Ast.Any);
+            if (Tags.TryGetValue(k, out int t))
+                found = ItemType(parts, from + 1, t, whole);
+            else if (Locvars.TryGetValue(k, out var local))
+                found = ItemType(parts, from + 1, local.Type, whole);
+            if (found.defined)
+                return found;
+            if (
+                !whole
+                && Tags.TryGetValue("!" + k, out int alarm)
+                && AlarmType(parts, from + 1, alarm) is int p
+            )
+                return (true, p); // Alarm.Property (an alarm may have a tag's name)
+            // Equip.Item[.ExtItem]: the item of a variable tag, not of a trend tag (what the compiler
+            // writes for IFDEF); an alarm's with its field, as Alarm.Field
+            for (int i = parts.Length; i > from + 1; i--)
+            {
+                string item = "." + string.Join(".", parts, from, i - from);
+                if (
+                    Tags.TryGetValue(item, out int ti)
+                    && ItemType(parts, i, ti, whole) is var (ok, type)
+                    && ok
+                )
+                    return (true, type);
+                if (!whole && Tags.TryGetValue("!" + item, out int of) && AlarmType(parts, i, of) is int pt)
+                    return (true, pt);
+            }
+            return found;
+        }
+
+        /// <summary>The type of an alarm's '.Property' or '.Property.v'; null when it has none.</summary>
+        private static int? AlarmType(string[] parts, int at, int kind) =>
+            parts.Length > at
+            && (parts.Length == at + 1 || (parts.Length == at + 2 && parts[at + 1] == "v"))
+            && AlarmProps.Has(kind & ~AlarmProps.HasItem, parts[at])
+                ? AlarmProps.Types[parts[at]]
+                : (int?)null;
+
+        /// <summary>What follows a tag: '', '.Item', '.Element' or '.Element.Item'.</summary>
+        private static (bool defined, int type) ItemType(string[] parts, int at, int tag, bool whole)
+        {
+            int n = parts.Length - at;
+            if (whole)
+                return n == 0 ? (true, tag) : (false, Ast.Any);
+            if (n > 0 && Codegen.FunctionGen.Elements.Contains(parts[at]))
+            {
+                if (parts[at] == "status" || parts[at] == "overridemode" || parts[at] == "controlmode")
+                    tag = Types.Long;
+                at++;
+                n--;
+            }
+            if (n == 0)
+                return (true, tag);
+            return n > 1 || !Codegen.FunctionGen.Items.Contains(parts[at]) ? (false, Ast.Any)
+                : parts[at] == "q" ? (true, Types.Quality)
+                : parts[at] == "v" ? (true, tag)
+                : (true, Types.Timestamp);
         }
 
         // ---------------------------------------------------------------------- page fields
-        /// <summary>Check one page expression or command field against the compiled unit.
+        /// <summary>Check one page field against the compiled unit: an "expression", the expression of a
+        /// "display" value (a text shows a timestamp or quality as well) or of a "range" (a movement, size
+        /// or level; these two take 'value^(low, high)'), or a "command".
         /// <paramref name="vars"/> = module variables the field sees (a report's, declared by
         /// <see cref="CompileReportBlock"/>), by NameKey.</summary>
         public FieldResult CompileField(
@@ -1251,9 +1345,10 @@ namespace CicodeSim.Compiler.Semantics
                         ? Projects[Projects.Count - 1]
                         : new SourceProject(project, null, new List<KeyValuePair<string, string>>());
             var lex = Lexer.Tokenize(text, Labels, where, "page", proj.Name, TagStartDigit);
-            var parser = new Parser(lex, where, proj.Name, "page", GlobalOrder)
+            var parser = new Parser(lex, where, proj.Name, "page")
             {
                 Callbacks = CallbackArgs(),
+                Ranged = kind == "display" || kind == "range",
             };
             var mod = new Module(where, proj.Name);
             if (vars != null)
@@ -1292,21 +1387,27 @@ namespace CicodeSim.Compiler.Semantics
             mod.Diagnostics = parser.Diags;
             mod.CallNames = parser.CallNames;
             var f = new SourceFile(proj, where, where, mod);
-            var r = new Resolver(this, f, -1);
+            // an expression ends at its first syntax error, and the messages before it stay
+            var r = new Resolver(this, f, -1, field: true, late: kind != "command");
             r.BeginField(vars);
             if (kind == "command")
                 r.Block((List<Stmt>)node!);
+            else if (node is Intrinsic label && LabelText(label, f.Name, out int bad).Length == 0 && bad == 0)
+                node = null; // 'IFDEF("x",1,"")': the field is empty
             else if (node is Expr e)
             {
                 int t = r.Expression(e);
-                if (t == Ast.Void)
+                if (t == Ast.Void || (kind != "display" && (t == Types.Quality || t == Types.Timestamp)))
                 {
                     // the value of the field is used: E2024 at its end (Example errlog: COL_A
                     // 'projFn10("x"){}' E2031 then E2024; a fill level '(TankLevel(..))^(0.0,100){}')
                     r.ErrEnd(2024, e);
                 }
             }
-            return new FieldResult(node, f.SortedPass(2), lex.Lines);
+            var messages = f.SortedPass(2);
+            if (kind != "command" && parser.Diags.Find(d => d.IsError) is Diagnostic first)
+                messages = messages.GetRange(0, messages.IndexOf(first) + 1);
+            return new FieldResult(node, messages, lex.Lines);
         }
     }
 }

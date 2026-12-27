@@ -182,11 +182,7 @@ namespace CicodeSim.Sim
             if (!_ran)
             {
                 b.Set("pending", JsonValue.Of(true));
-                notes.Add(
-                    JsonValue.Of(
-                        "waiting for window 0 to show a page: the startup code runs after the first openPage (its tasks are logged then)"
-                    )
-                );
+                notes.Add(JsonValue.Of("the startup code runs once window 0 shows a page"));
             }
             b.Set("notes", notes);
             return b;
