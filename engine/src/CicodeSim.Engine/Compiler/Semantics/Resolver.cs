@@ -78,6 +78,9 @@ namespace CicodeSim.Compiler.Semantics
 
         internal bool FileBad => _fileBad;
 
+        /// <summary>The names nothing is said of.</summary>
+        internal UnknownNames Unknown = UnknownNames.None;
+
         public Resolver(
             CompileUnit unit,
             SourceFile f,
@@ -345,7 +348,7 @@ namespace CicodeSim.Compiler.Semantics
         /// variables; its type.</summary>
         private int ResolveLabel(Intrinsic it, bool statement)
         {
-            string text = _unit.LabelText(it, _f.Name, out int error);
+            string text = _unit.LabelText(it, _f.Name, Unknown, out int error);
             it.Value = null;
             it.Body = null;
             if (error != 0)
@@ -374,7 +377,7 @@ namespace CicodeSim.Compiler.Semantics
             var body = statement ? p.ParseCommandField() : null;
             var value = statement ? null : p.ParseExpressionField();
             foreach (var d in p.Diags)
-                if (d.IsError)
+                if (d.IsError && !Unknown.At(text, d.Pos))
                     error = error == 0 ? d.Code : error;
             if (!statement && value == null && error == 0)
                 error = 2041;
@@ -768,6 +771,11 @@ namespace CicodeSim.Compiler.Semantics
             bool dotted = name.IndexOf('.') >= 0;
             string first = dotted ? name.Substring(0, name.IndexOf('.')) : name;
             VarRef? v = LookupVar(Lexer.NameKey(first));
+            if ((v == null || v.Kind == "global") && Unknown.Make(name))
+            {
+                e.Ref = new TagRefName(name, true);
+                return ANY;
+            }
             if (v != null && v.Kind != "locvar")
             {
                 if (dotted)
@@ -871,14 +879,15 @@ namespace CicodeSim.Compiler.Semantics
                 return v.Type;
             }
             var (fi, b) = _unit.LookupFunction(key, _index);
-            if (fi == null && b == null)
+            bool unknown = Unknown.Make(e.Name);
+            if ((fi == null && b == null) || unknown)
             {
                 // an unknown function (or another file's PRIVATE one): E2031; as a value it is void
                 // (E2024, sem c02), as a statement it leaves a value (W1021, c01 / h53)
                 foreach (var a in e.Args)
                     Expression(a);
                 e.Ref = new FuncRef(e.Name);
-                if (_fileBad)
+                if (_fileBad || unknown)
                 {
                     // nothing in a file with a syntax error in the function (builtins_editor g2 err_00)
                     return ANY;
@@ -910,6 +919,8 @@ namespace CicodeSim.Compiler.Semantics
             }
             e.Ref = new FuncRef(b!.Name, builtin: b, opcode: b.Opcode);
             int mx = b.MaxArgs;
+            if (n < b.MinArgs && e.Args.Exists(a => a is Name an && Unknown.Make(an.Text)))
+                return Norm(b.Result); // an input may stand for more than one argument
             if ((mx >= 0 && n > mx) || n < b.MinArgs)
             {
                 // the arity first: then neither the argument types nor E2101 / W1008 are reported
@@ -987,7 +998,7 @@ namespace CicodeSim.Compiler.Semantics
         /// </summary>
         private void CallbackArg(Expr a)
         {
-            if (a is Num num && num.IsInt && num.IValue == 0)
+            if (a is Num num && num.IsInt && num.IValue == 0 || a is Name input && Unknown.Make(input.Text))
             {
                 a.Ty = INT;
                 return;
@@ -1055,17 +1066,18 @@ namespace CicodeSim.Compiler.Semantics
 
         /// <summary>The body pass of one file; again in the 'early error' mode when it found one of
         /// the EarlyErrors, so that none of its late messages stays (also those above the error).</summary>
-        internal static void Resolve(CompileUnit unit, SourceFile f, int index)
+        internal static void Resolve(CompileUnit unit, SourceFile f, int index, UnknownNames? unknown = null)
         {
             int n0 = f.Pass2.Count;
-            var r = new Resolver(unit, f, index);
+            unknown ??= UnknownNames.None;
+            var r = new Resolver(unit, f, index) { Unknown = unknown };
             r.Run();
             if (r._fileBad)
                 return;
             if (r._early)
             {
                 f.Pass2.RemoveRange(n0, f.Pass2.Count - n0);
-                new Resolver(unit, f, index, true).Run();
+                new Resolver(unit, f, index, true) { Unknown = unknown }.Run();
             }
         }
     }

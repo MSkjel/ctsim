@@ -500,6 +500,9 @@ namespace CicodeSim.Compiler.Semantics
             return false;
         }
 
+        /// <summary>It has an error of syntax or in a declaration: what it declares may be lost.</summary>
+        public bool Broken => HasErrors(1) || Module.Diagnostics.Exists(d => d.IsError);
+
         /// <summary>A pass's messages in source order (a message without a line stays after the one
         /// before it). At one token the check of what ended there comes before the syntax error at
         /// it ('(ZCb{)}' E2022 then E2041, r2_diagB b09 / r2_diagA c09).</summary>
@@ -559,6 +562,10 @@ namespace CicodeSim.Compiler.Semantics
 
         /// <summary>The field text's lines (what the message columns count in).</summary>
         public readonly LineIndex? Lines;
+
+        /// <summary>The field starts with CiVBA: its text is CitectVBA, which is not read here.</summary>
+        public bool IsVba =>
+            Node is CiVBA || (Node is List<Stmt> { Count: 1 } b && b[0] is ExprStmt { Expr: CiVBA _ });
 
         public FieldResult(object? node, List<Diagnostic> diagnostics, LineIndex? lines = null)
         {
@@ -805,8 +812,9 @@ namespace CicodeSim.Compiler.Semantics
                 Resolver.Resolve(this, first, Files.IndexOf(first));
                 return this;
             }
+            var lost = _forCheck ? Lost() : UnknownNames.None;
             for (int i = 0; i < Files.Count; i++)
-                Resolver.Resolve(this, Files[i], i);
+                Resolver.Resolve(this, Files[i], i, Files[i].Broken ? null : lost);
             foreach (var f in Files)
                 if (f.HasErrors(2))
                 {
@@ -1302,14 +1310,16 @@ namespace CicodeSim.Compiler.Semantics
         /// "display" value (a text shows a timestamp or quality as well) or of a "range" (a movement, size
         /// or level; these two take 'value^(low, high)'), or a "command".
         /// <paramref name="vars"/> = module variables the field sees (a report's, declared by
-        /// <see cref="CompileReportBlock"/>), by NameKey.</summary>
+        /// <see cref="CompileReportBlock"/>), by NameKey. <paramref name="inputs"/> = the names a
+        /// genie's inputs make in the field of a library element.</summary>
         public FieldResult CompileField(
             string text,
             string kind = "expression",
             string project = "",
             string where = "",
-            IReadOnlyDictionary<string, VarRef>? vars = null
-        ) => Field(text, kind, project, where, vars, null);
+            IReadOnlyDictionary<string, VarRef>? vars = null,
+            UnknownNames? inputs = null
+        ) => Field(text, kind, project, where, vars, null, inputs ?? UnknownNames.None);
 
         /// <summary>A report's first {CICODE} block (help 1094538): the variables declared at its
         /// start become the report's (module variables, by NameKey into <paramref name="vars"/>:
@@ -1320,7 +1330,7 @@ namespace CicodeSim.Compiler.Semantics
             Dictionary<string, VarRef> vars,
             string project = "",
             string where = ""
-        ) => Field(text, "command", project, where, vars, vars);
+        ) => Field(text, "command", project, where, vars, vars, UnknownNames.None);
 
         private FieldResult Field(
             string text,
@@ -1328,7 +1338,8 @@ namespace CicodeSim.Compiler.Semantics
             string project,
             string where,
             IReadOnlyDictionary<string, VarRef>? vars,
-            Dictionary<string, VarRef>? declare
+            Dictionary<string, VarRef>? declare,
+            UnknownNames inputs
         )
         {
             SourceProject? proj = null;
@@ -1388,12 +1399,12 @@ namespace CicodeSim.Compiler.Semantics
             mod.CallNames = parser.CallNames;
             var f = new SourceFile(proj, where, where, mod);
             // an expression ends at its first syntax error, and the messages before it stay
-            var r = new Resolver(this, f, -1, field: true, late: kind != "command");
+            var r = new Resolver(this, f, -1, field: true, late: kind != "command") { Unknown = inputs };
             r.BeginField(vars);
             if (kind == "command")
                 r.Block((List<Stmt>)node!);
-            else if (node is Intrinsic label && LabelText(label, f.Name, out int bad).Length == 0 && bad == 0)
-                node = null; // 'IFDEF("x",1,"")': the field is empty
+            else if (node is Intrinsic label && LeavesNothing(label, f, inputs))
+                node = null;
             else if (node is Expr e)
             {
                 int t = r.Expression(e);
@@ -1407,7 +1418,24 @@ namespace CicodeSim.Compiler.Semantics
             var messages = f.SortedPass(2);
             if (kind != "command" && parser.Diags.Find(d => d.IsError) is Diagnostic first)
                 messages = messages.GetRange(0, messages.IndexOf(first) + 1);
+            // an input may stand for any text: what the parser says at its place is not known
+            messages.RemoveAll(d => d.IsError && inputs.At(lex.Text, d.Pos) && parser.Diags.Contains(d));
             return new FieldResult(node, messages, lex.Lines);
+        }
+
+        /// <summary>A field that is only this label is empty: 'IFDEF("x",1,"")', and
+        /// 'IFDEF("x",1,_BLANK_)', whose text is a label that stands for nothing.</summary>
+        private bool LeavesNothing(Intrinsic label, SourceFile f, UnknownNames inputs)
+        {
+            string text = LabelText(label, f.Name, inputs, out int error);
+            if (error != 0)
+                return false;
+            string project = f.Project.Name;
+            var lex = Lexer.Tokenize(text, Labels, "", "page", project, TagStartDigit);
+            var parser = new Parser(lex, "", project, "page") { Callbacks = CallbackArgs() };
+            var left = parser.ParseExpressionField();
+            return !parser.Diags.Exists(d => d.IsError)
+                && (left == null || (left is Intrinsic inner && LeavesNothing(inner, f, inputs)));
         }
     }
 }

@@ -1699,6 +1699,7 @@ namespace CicodeSim.Compiler.Syntax
             if (t.Kind == K.CIVBA)
             {
                 _i = _toks.Count - 1;
+                Diags.RemoveAll(d => d.Pos >= t.End); // (of its text read as Cicode)
                 string rest = t.End <= _lex.Text.Length ? _lex.Text.Substring(t.End) : "";
                 return new CiVBA(CitectText.Trim(rest), t.Pos, LineOf(t));
             }

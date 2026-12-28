@@ -22,8 +22,9 @@ namespace CicodeSim.Compiler.Semantics
         >(StringComparer.Ordinal);
 
         /// <summary>The text a compiler label ($n) is replaced with, as CtCmp32 writes it, in
-        /// <paramref name="file"/>. <paramref name="error"/> = the code of what it reports, 0 = none.</summary>
-        internal string LabelText(Intrinsic it, string file, out int error)
+        /// <paramref name="file"/>. A tag that <paramref name="inputs"/> make is taken to be there.
+        /// <paramref name="error"/> = the code of what it reports, 0 = none.</summary>
+        internal string LabelText(Intrinsic it, string file, UnknownNames inputs, out int error)
         {
             error = 0;
             string Arg(int i) => i < it.Args.Count ? CitectText.Trim(it.Args[i]) : "";
@@ -74,23 +75,28 @@ namespace CicodeSim.Compiler.Semantics
                     return tag.Substring(open + 1, (close < 0 ? tag.Length : close) - open - 1);
                 }
             }
-            return IfdefCodes.Contains(it.Code) ? IfdefText(it.Code, Unquoted(Arg(0)), Arg(1), Arg(2)) : "";
+            return IfdefCodes.Contains(it.Code)
+                ? IfdefText(it.Code, Unquoted(Arg(0)), Arg(1), Arg(2), inputs)
+                : "";
         }
 
         /// <summary>IFDEF and its alarm variants: the second argument when the tag is defined, else the
         /// third, without its quotes ('IFDEF("x",,"0") + 1' is '0 + 1', "" is nothing); the tag itself
         /// when that is left empty. A tag's '.Item' is no tag. The variants look in every alarm
         /// table.</summary>
-        private string IfdefText(int code, string tag, string yes, string no)
+        private string IfdefText(int code, string tag, string yes, string no, UnknownNames inputs)
         {
             int index = tag.IndexOf('[');
             string name = index > 0 ? tag.Substring(0, index) : tag;
             bool defined =
                 name.Length > 0
                 && (
-                    code == 9
-                        ? TagDefined(name, whole: true).defined
-                        : Tags.ContainsKey("!" + Lexer.NameKey(name))
+                    inputs.Make(name)
+                    || (
+                        code == 9
+                            ? TagDefined(name, whole: true).defined
+                            : Tags.ContainsKey("!" + Lexer.NameKey(name))
+                    )
                 );
             string pick = defined ? yes : no;
             return pick.Length > 0 ? Unquoted(pick) : tag;

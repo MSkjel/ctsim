@@ -573,6 +573,16 @@ namespace CicodeSim.Sim
             return false;
         }
 
+        /// <summary>The next compile makes the page: a project of the unit lists it. Its .RDB says
+        /// nothing of that: the one of a page renamed or deleted stays until then.</summary>
+        public bool InProject(string name)
+        {
+            foreach (var p in _sim.World.Unit.Search)
+                if (PageRowCompiler.Listed(p.Dir, name))
+                    return true;
+            return false;
+        }
+
         /// <summary>The window of a request's number; an ArgumentException that says which there are.</summary>
         public Window WindowAt(int n) =>
             Display.Get(n)

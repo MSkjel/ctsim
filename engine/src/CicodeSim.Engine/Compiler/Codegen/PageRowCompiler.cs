@@ -152,6 +152,15 @@ namespace CicodeSim.Compiler.Codegen
             return false;
         }
 
+        /// <summary>The project's page list (pages.dbf) has the page.</summary>
+        public static bool Listed(string projectDir, string page)
+        {
+            string? path = Unit0.Find(projectDir, PageFields.TableFile("Control"));
+            return path != null
+                && PageNames(new FileInfo(path), PageFields.PageColumn("Control"))
+                    .Contains(CitectText.Lower(CitectText.Trim(page)));
+        }
+
         private static readonly Dictionary<
             string,
             (DateTime Time, long Length, HashSet<string> Pages)

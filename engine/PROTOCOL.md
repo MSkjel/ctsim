@@ -152,6 +152,9 @@ source asks this and says "build the engine again" instead of using an old one. 
 changes what one relies on. A client asks for the revision it needs and won't attach to a server
 with a lower one (a missing field counts as revision 0). What each revision brought:
 
+- 35: checkExpression takes the names a genie's `inputs` make; checkFunctions warns about the names
+  in the code that are no tag, and an error of another project does not hide those of `project`
+  (`included`: the first error of a project it includes); checkExpression marks a CiVBA field `vba`.
 - 34: checkExpression has the kind `range`, and an unknown property of an alarm is a warning, not an error.
   A page object's `move` includes `DspAnMove`'s offset.
 - 33: checkExpression's kind `display`.
@@ -473,7 +476,7 @@ Unless set, an unscheduled equipment's three are empty (EquipGetProperty raises 
 scheduled one gives DRMODE `0`, the scheduler's current STATE and MODE `0`, or `1` below an
 equipment in MODE `2`. `filter` applies to the name.
 
-### ctsim/checkExpression `{text, kind? = "expression", project?}`
+### ctsim/checkExpression `{text, kind? = "expression", project?, inputs?}`
 
 Compile a page field's text as the page compiler would, running nothing. The project is taken as
 its files are now: tags and .ci files changed since the simulation started count, while the
@@ -484,6 +487,11 @@ may end in its range: `Level^(0,50)`), `display` (the expression of a display va
 one too, and may be a timestamp or a quality) or `command`. `project`: the page's project (default
 the simulation's), by its name or its folder's: any project the simulation compiles, so one server checks the pages of the
 root and of every project it includes. Another project fails the request, with the names it holds.
+
+`inputs`: for a field of a library's genie, the names in `text` that the genie's inputs make. The
+client puts a name in place of each `%Name%` (`Gp___PV` for `%Tag%_PV`) and lists it. What such a
+name is (a tag, a number, a text, a function) is known once the genie is placed, so it is of any
+type and no error or warning is about it. An error or a warning beside it is reported as always.
 
 `{"ok": true, "errors": [], "warnings": []}`, or `{"ok": false, "errors": [{"code": 2064, "name":
 "E2064", "message": "Function 'TagRea' not found", "line": 1, "column": 1}], "warnings": []}`. A
@@ -502,15 +510,26 @@ opening quote), in source order:
   finds it (`Cluster.Tag`, `Equip.Item`, `Tag.Field`, an array element). For Ass, a `'` literal,
   a dotted name no tag has (an equipment: Ass returns 289) and a trend tag's name are no warning.
   While `simulateUndefined` is on the warning has `"simulated": true`: this simulation stands in
-  for the tag, the project still lacks it.
+  for the tag, the project still lacks it. A tag that is only looked up with errors off (under
+  ErrSet(1), or by TagInfo) has `"handled": true` and no word of the error.
 - `"kind": "page"`: `the project has no page X (the runtime cannot display it)`, for fixed text
   reaching a page argument: _PageDisplay, _PageGoto, WinNew, WinNewAt, WinNewPinAt,
   PagePushLast, TrnSelect (`pageArg`), also through Include's PageDisplay, PageGoto, PagePopUp,
   AssWin, TrendWin ... and project functions passing it on. A page counts when the project or a
-  project it includes has its compiled .RDB or its rows (as the simulation displays it).
+  project it includes lists it (pages.dbf): the next compile makes it. The .RDB of a page renamed or
+  deleted since the last one does not count, though the simulation still displays it.
   PageExists and MenuGetPageNode (a menu.dbf page) take no page lookup.
 
-Each name is warned about once.
+Each name is warned about once. No warning: a tag the text only tests for (`TagInfo("X", "0") <> ""`,
+`StrLength(TagGetProperty("X", "Type")) = 0`), and what does not run without the tag it tests (the
+branch of an IF or of `IFDEF("X", ..)`), also inside the functions called. What a call's fixed
+arguments rule out in the function (`IF sType = "Setpoint"` for `Enter("X", "Value")`) does not run.
+
+`"vba": true`: the field starts with `CiVBA`. Its text is CitectVBA, which the engine does not read:
+`ok` is true and nothing in it was checked. Left out otherwise.
+
+`"alwaysTrue": true`: the expression is TRUE whatever the tags hold (`1`, `3 <> 2`, `IFDEF("X", 0, 1)`
+of a tag the project lacks). Left out otherwise.
 
 A parameter counts when the function passes it on as itself before assigning it (Include's
 PageDisplay assigns sPageName only on the path that does not call _PageDisplay); a value computed
@@ -520,7 +539,8 @@ at runtime (`"Mix_" + x`) is not followed. Compile time only: nothing runs.
 
 The same page and tag warnings for the Cicode of the functions in the simulation's .ci files: the
 root project and the projects it includes (`project`, as in checkExpression: that project's files
-only). Every occurrence is reported (a field's check reports each name once); nothing runs.
+only). A name in the code that is neither declared nor a tag is one of them (the compiler's W1007
+and W1011). Every occurrence is reported (a field's check reports each name once); nothing runs.
 
 ```json
 {"warnings": [{"kind": "page", "name": "Mixing", "message": "the project has no page Mixing (the runtime cannot display it)",
@@ -529,9 +549,13 @@ only). Every occurrence is reported (a field's check reports each name once); no
              "line": 3, "column": 5, "file": "C:\\...\\mix.ci", "project": "Example"}]}
 ```
 
-`file` is the full path, `line` / `column` 1-based at the literal's opening quote, `project` the
+`file` is the full path, `line` / `column` 1-based at the name or at the literal's opening quote, `project` the
 file's project (Include and the other libraries are among them: filter by it). `errors` are the
-unit's compile errors as the compiler reports them (of `project`, when given). The files
+unit's compile errors as the compiler reports them: those of the first file that does not compile.
+With `project` they are that project's, whatever the files of the others hold, and `included` (left
+out when there is none) is the first error of a project it includes, in the form of an error:
+the compiler stops there before it reaches `project`. What a file that does not compile
+declares may not be known; nothing is said of those names in the other files. The files
 are read as they are now, as in checkExpression; texts of `ctsim/reload {file, text}` that were not saved count too.
 
 ### ctsim/call `{expr, wait? = true, timeoutMs? = 0, window?}`

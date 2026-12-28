@@ -55,13 +55,33 @@ namespace CicodeSim.Compiler.Codegen
         public static SourceLibrary Of(Func<CompileUnit> make) =>
             new SourceLibrary(make, new Dictionary<string, string>(StringComparer.Ordinal));
 
-        private CompileUnit Build()
+        private CompileUnit Build(bool forCheck = false)
         {
             var u = _make();
             if (_overrides.Count > 0)
                 foreach (var p in u.Projects)
                     p.Overrides = _overrides;
-            return u.Compile();
+            return forCheck ? u.CompileForCheck() : u.Compile();
+        }
+
+        private CompileUnit? _check;
+        private CompileUnit? _checkOf;
+        private int _checkGeneration;
+
+        /// <summary>The unit a check of the Cicode files reads: <see cref="Unit"/>, or one of its own
+        /// when a file is broken (<see cref="CompileUnit.CompileForCheck"/>; the running program keeps
+        /// the unit it was made from).</summary>
+        internal CompileUnit ForCheck()
+        {
+            if (!Unit.Files.Exists(f => f.Broken))
+                return Unit;
+            if (_check == null || _checkOf != Unit || _checkGeneration != Unit.Generation)
+            {
+                _check = Build(forCheck: true);
+                _checkOf = Unit;
+                _checkGeneration = Unit.Generation;
+            }
+            return _check;
         }
 
         /// <summary>The unit's errors (the compiler's view).</summary>

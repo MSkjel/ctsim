@@ -32,12 +32,16 @@ namespace CicodeSim.Tests.Compiler
                 Row("StrLength", "36", "INT", "(STRING)"),
                 Row("IntToStr", "29", "STRING", "(LONG)"),
                 Row("GetName", "900", "INT", "(var STRING)"),
+                Row("TagInfo", "901", "STRING", "(STRING,STRING)"),
+                Row("ErrSet", "902", "INT", "(INT)"),
+                Row("TagWrite", "903", "INT", "(STRING,STRING)"),
             }
         );
 
         private static NameRole Roles(string builtin, int arg) =>
             builtin == "_PageDisplay" && arg == 0 ? NameRole.Page
-            : builtin == "TagRead" && arg == 0 ? NameRole.Tag
+            : (builtin == "TagRead" || builtin == "TagInfo" || builtin == "TagWrite") && arg == 0
+                ? NameRole.Tag
             : builtin == "Ass" && arg == 2 ? NameRole.Tag
             : NameRole.None;
 
@@ -45,7 +49,7 @@ namespace CicodeSim.Tests.Compiler
         // AssWin passes its tags on through AssVarTags
         private const string Lib =
             "INT FUNCTION PageDisplay(STRING sPageName, STRING sCluster = \"\")\n"
-            + "\tIF StrLength(sCluster) = 0 THEN\n\t\tRETURN _PageDisplay(sPageName, sCluster);\n"
+            + "\tIF StrLength(IntToStr(0)) = 1 THEN\n\t\tRETURN _PageDisplay(sPageName, sCluster);\n"
             + "\tELSE\n\t\tsPageName = sCluster + \".\" + sPageName;\n\tEND\n\tRETURN 0;\nEND\n"
             + "FUNCTION AssVarTags(INT hWin, STRING sTag1 = \"\", STRING sTag2 = \"\")\n"
             + "\tAss(hWin, \"1\", sTag1, 0);\n\tAss(hWin, \"2\", sTag2, 0);\nEND\n"
@@ -56,7 +60,25 @@ namespace CicodeSim.Tests.Compiler
             // a built-in's reference argument writes it
             + "INT FUNCTION Fetched(STRING sPage)\n\tGetName(sPage);\n\tRETURN _PageDisplay(sPage);\nEND\n"
             // a parameter of another use
-            + "INT FUNCTION Length(STRING s)\n\tRETURN StrLength(s);\nEND\n";
+            + "INT FUNCTION Length(STRING s)\n\tRETURN StrLength(s);\nEND\n"
+            // what they do about a tag that is not there
+            + "INT FUNCTION Has(STRING sTag)\n\tRETURN TagInfo(sTag, \"0\") <> \"\";\nEND\n"
+            + "FUNCTION Careful(STRING sTag)\n"
+            + "\tIF TagInfo(sTag, \"0\") <> \"\" THEN\n\t\tTagWrite(sTag, \"1\");\n\tEND\nEND\n"
+            + "FUNCTION Leaves(STRING sTag)\n"
+            + "\tIF StrLength(TagInfo(sTag, \"0\")) = 0 THEN\n\t\tRETURN;\n\tEND\n"
+            + "\tTagWrite(sTag, \"1\");\nEND\n"
+            + "STRING FUNCTION Quiet(STRING sTag)\n\tErrSet(1);\n\tRETURN TagRead(sTag);\nEND\n"
+            + "FUNCTION Loud(STRING sTag)\n\tErrSet(1);\n\tErrSet(0);\n\tTagWrite(sTag, \"1\");\nEND\n"
+            + "FUNCTION Both(STRING sTag)\n\tQuiet(sTag);\n\tLoud(sTag);\nEND\n"
+            + "STRING FUNCTION QuietOn(STRING sTag)\n\tRETURN Quiet(sTag);\nEND\n"
+            // what they do depends on another argument
+            + "FUNCTION Enter(STRING sTag, STRING sType, INT iMeta = 0)\n"
+            + "\tIF iMeta = 0 THEN\n\t\tIF sType = \"Set\" THEN\n\t\t\tTagWrite(sTag, \"1\");\n\t\tEND\n\tEND\nEND\n"
+            + "FUNCTION EnterOn(STRING sTag, STRING sType, INT iMeta = 0)\n\tEnter(sTag, sType, iMeta);\nEND\n"
+            + "FUNCTION Pick(STRING sTag, STRING sPage, INT n)\n\tSELECT CASE n\n\tCASE 1\n\t\tTagWrite(sTag, \"1\");\n"
+            + "\tCASE 2\n\t\t_PageDisplay(sPage);\n\tEND SELECT\nEND\n"
+            + "FUNCTION Changed(STRING sTag, INT n)\n\tn = n + 1;\n\tIF n = 1 THEN\n\t\tTagWrite(sTag, \"1\");\n\tEND\nEND\n";
 
         private static CompileUnit Unit(string lib = Lib)
         {
@@ -69,7 +91,10 @@ namespace CicodeSim.Tests.Compiler
                     {
                         new KeyValuePair<string, string>("lib.ci", lib),
                     },
-                    new List<KeyValuePair<string, string>>(),
+                    new List<KeyValuePair<string, string>>
+                    {
+                        new KeyValuePair<string, string>("IFDEF(sTag,sTrue,sFalse)", "$9"),
+                    },
                     new List<string>(),
                     new List<KeyValuePair<string, string>>(),
                     new Dictionary<string, int>()
@@ -87,8 +112,8 @@ namespace CicodeSim.Tests.Compiler
             Assert.Empty(res.Errors);
             return NameArgs
                 .For(u, Roles)
-                .Literals(res.Node)
-                .Select(x =>
+                .Read(res.Node)
+                .Literals.Select(x =>
                     x.Role + ":" + x.Literal.Value + "@" + res.Position(x.Literal).col + " via " + x.Primitive
                 )
                 .ToList();
@@ -129,6 +154,123 @@ namespace CicodeSim.Tests.Compiler
                 new[] { "Tag:X@9 via TagRead", "Page:Y@27 via _PageDisplay", "Page:Z@50 via _PageDisplay" },
                 Uses(u, "TagRead(\"X\"); PageDisplay(\"Y\"); IF 1 THEN AssWin(\"Z\"); END", "command")
             );
+        }
+
+        /// <summary>What a field makes of the tags No and Gone, which the project lacks.</summary>
+        private static FieldNames Read(CompileUnit u, string text, string kind = "expression")
+        {
+            var res = u.CompileField(text, kind, "Main");
+            Assert.Empty(res.Errors);
+            return NameArgs.For(u, Roles).Read(res.Node, (prim, name) => name == "No" || name == "Gone");
+        }
+
+        private static string[] Faults(CompileUnit u, string text, string kind = "expression") =>
+            Read(u, text, kind)
+                .Literals.Where(x => x.Literal.Value != "Yes")
+                .Select(x => x.Literal.Value + (x.Handled ? " handled" : ""))
+                .ToArray();
+
+        [Fact]
+        public void ATagThatIsOnlyTestedForIsNoFault()
+        {
+            var u = Unit();
+            Assert.Empty(Faults(u, "TagInfo(\"No\", \"0\") <> \"\""));
+            Assert.Empty(Faults(u, "\"\" = TagInfo(\"No\", \"0\")"));
+            Assert.Empty(Faults(u, "StrLength(TagInfo(\"No\", \"0\")) = 0"));
+            Assert.Empty(Faults(u, "Has(\"No\")"));
+            // its value is read
+            Assert.Equal(new[] { "No" }, Faults(u, "TagRead(\"No\") <> \"\""));
+        }
+
+        [Fact]
+        public void CodeThatDoesNotRunWithoutTheTagIsNoFault()
+        {
+            var u = Unit();
+            Assert.Empty(
+                Faults(u, "IF TagInfo(\"No\", \"0\") <> \"\" THEN TagWrite(\"No\", 1); END", "command")
+            );
+            Assert.Equal(
+                new[] { "Gone" },
+                Faults(
+                    u,
+                    "IF StrLength(TagInfo(\"No\", \"0\")) > 0 THEN TagWrite(\"No\", 1); "
+                        + "ELSE TagWrite(\"Gone\", 1); END",
+                    "command"
+                )
+            );
+            // the function tests before it uses it
+            Assert.Empty(Faults(u, "Careful(\"No\")", "command"));
+            Assert.Empty(Faults(u, "Leaves(\"No\")", "command"));
+            // a condition that depends on more keeps both ways
+            Assert.Equal(
+                new[] { "No" },
+                Faults(u, "IF TagRead(\"Yes\") <> \"\" THEN TagWrite(\"No\", 1); END", "command")
+            );
+        }
+
+        [Fact]
+        public void ALookupWithErrorsOffIsHandled()
+        {
+            var u = Unit();
+            Assert.Equal(new[] { "No handled" }, Faults(u, "TagInfo(\"No\", \"0\") = \"x\""));
+            Assert.Equal(new[] { "No handled" }, Faults(u, "Quiet(\"No\") = \"x\""));
+            Assert.Equal(new[] { "No handled" }, Faults(u, "QuietOn(\"No\") = \"x\""));
+            Assert.Equal(new[] { "No" }, Faults(u, "Loud(\"No\")", "command"));
+            // the worst use counts
+            Assert.Equal(new[] { "No" }, Faults(u, "Both(\"No\")", "command"));
+            Assert.Equal(
+                new[] { "No handled", "Gone" },
+                Faults(u, "ErrSet(1); TagWrite(\"No\", 1); ErrSet(0); TagWrite(\"Gone\", 1)", "command")
+            );
+        }
+
+        [Fact]
+        public void TheFixedArgumentsOfACallTellWhatRuns()
+        {
+            var u = Unit();
+            Assert.Equal(new[] { "No" }, Faults(u, "Enter(\"No\", \"Set\")", "command"));
+            Assert.Empty(Faults(u, "Enter(\"No\", \"Value\")", "command"));
+            Assert.Empty(Faults(u, "Enter(\"No\", \"Set\", 1)", "command"));
+            Assert.Empty(Faults(u, "Enter(\"No\", \"Set\", \"1\")", "command"));
+            Assert.Equal(new[] { "No" }, Faults(u, "Enter(\"No\", TagRead(\"Yes\"))", "command"));
+            // through another function
+            Assert.Equal(new[] { "No" }, Faults(u, "EnterOn(\"No\", \"Set\", 0)", "command"));
+            Assert.Empty(Faults(u, "EnterOn(\"No\", \"Value\", 0)", "command"));
+            // SELECT CASE; a page as well as a tag
+            Assert.Equal(new[] { "No" }, Faults(u, "Pick(\"No\", \"P\", 1)", "command"));
+            Assert.Equal(new[] { "P" }, Faults(u, "Pick(\"No\", \"P\", 2)", "command"));
+            Assert.Empty(Faults(u, "Pick(\"No\", \"P\", 3)", "command"));
+            // a parameter that gets another value
+            Assert.Equal(new[] { "No" }, Faults(u, "Changed(\"No\", 0)", "command"));
+        }
+
+        [Fact]
+        public void AnExpressionThatIsAlwaysTrueIsKnown()
+        {
+            var u = Unit();
+            Assert.True(Read(u, "1").AlwaysTrue);
+            Assert.True(Read(u, "3 <> 2").AlwaysTrue);
+            Assert.True(Read(u, "NOT 0").AlwaysTrue);
+            Assert.True(Read(u, "StrLength(TagInfo(\"No\", \"0\")) = 0").AlwaysTrue);
+            Assert.True(Read(u, "Length(\"a\") OR TagInfo(\"No\", \"0\") = \"\"").AlwaysTrue);
+            Assert.False(Read(u, "0").AlwaysTrue);
+            Assert.False(Read(u, "Length(\"a\")").AlwaysTrue);
+            Assert.False(Read(u, "Length(\"a\") AND 1").AlwaysTrue);
+            Assert.False(Read(u, "StrLength(TagInfo(\"Yes\", \"0\")) = 0").AlwaysTrue);
+            // the Cicode compares text its own way
+            Assert.False(Read(u, "\"a\" = \"A\"").AlwaysTrue);
+        }
+
+        [Fact]
+        public void ATagNamedAsCodeIsGuardedByItsTest()
+        {
+            var u = Unit();
+            Assert.True(Read(u, "IFDEF(\"No\", 0, 1)").AlwaysTrue);
+            Assert.False(Read(u, "IFDEF(\"No\", 1, 0)").AlwaysTrue);
+            const string test = "IF TagInfo(\"No\", \"0\") <> \"\" THEN No = 1; END";
+            Assert.Equal(new[] { "No" }, Read(u, test, "command").Guarded.ToArray());
+            // named outside of it too
+            Assert.Empty(Read(u, test + " No = 2;", "command").Guarded);
         }
 
         [Fact]

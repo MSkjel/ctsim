@@ -181,6 +181,33 @@ namespace CicodeSim.Tests.Host
             }
         }
 
+        /// <summary>A page's read of an alarm's property ('Raw_FullMilk.On') is no undefined tag.</summary>
+        [ProjectFact]
+        public void AnAlarmsPropertyIsNotAnUndefinedTag()
+        {
+            using (var sim = SimTestUtil.Start(SimCorpus.Example))
+            using (var server = new SimServer(sim, "undef-" + Guid.NewGuid().ToString("N").Substring(0, 8)))
+            {
+                server.Listen(
+                    Path.Combine(Path.GetTempPath(), "ctsim-undef-" + Guid.NewGuid().ToString("N"))
+                );
+                using (var c = Connect(server.Listener!.Address))
+                {
+                    c.Ok("ctsim/hello", Args(("client", "undef")));
+                    var t = c.Ok("ctsim/tags", Args(("page", "Mixer")), 60000);
+                    Assert.Contains(t["tags"].Items, x => x["name"].Str == "Mixer_Sugar");
+                    foreach (var x in t["tags"].Items.Where(x => x.Get("defined")?.Bool == false))
+                        Assert.False(
+                            sim.Invoke(() => sim.World.Tags.Resolve(x["name"].Str).Found),
+                            x["name"].Str
+                        );
+                    Assert.DoesNotContain(t["tags"].Items, x =>
+                        x["name"].Str.EndsWith(".On", StringComparison.OrdinalIgnoreCase)
+                    );
+                }
+            }
+        }
+
         // ------------------------------------------------------------------ window associations
         [ProjectFact]
         public void APopupsTagsAreResolvedThroughItsWindowsAssociations()

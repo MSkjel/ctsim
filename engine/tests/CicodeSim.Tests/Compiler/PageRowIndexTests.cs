@@ -27,6 +27,9 @@ namespace CicodeSim.Tests.Compiler
                     new[] { Row(("PAGE", "Pump")) }
                 );
                 Assert.True(PageRowCompiler.HasRows(tmp.Path, "Pump"));
+                // the page list alone says what the next compile makes
+                Assert.True(PageRowCompiler.Listed(tmp.Path, " mix "));
+                Assert.False(PageRowCompiler.Listed(tmp.Path, "Pump"));
                 // a rename of the same length: the time tells
                 var time = File.GetLastWriteTimeUtc(pages);
                 WriteDbf(pages, F(16, "NAME"), new[] { Row(("NAME", "Mux")) });

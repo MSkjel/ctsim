@@ -1414,6 +1414,22 @@ namespace CicodeSim.Host
                             return;
                         }
                         var e = listing.EntryFor(n, cols);
+                        if (e == null && fromPage)
+                        {
+                            // a tag with its field or element, and an alarm's property, are defined
+                            var known = Simulation.World.Tags.Resolve(n);
+                            if (known.Found && known.Kind == "alarm")
+                                return;
+                            if (
+                                known.Found
+                                && known.Name.Length > 0
+                                && !known.Name.Equals(n, StringComparison.OrdinalIgnoreCase)
+                            )
+                            {
+                                Add(known.Name, fromPage, via, reference);
+                                return;
+                            }
+                        }
                         if (e == null)
                         {
                             var sim = Simulation.World.Tags.SimulateUndefined
@@ -1967,11 +1983,11 @@ namespace CicodeSim.Host
             Ok(c.Sink, req, b);
         }
 
-        /// <summary>ctsim/checkExpression {text, kind? = "expression" | "range" | "display" | "command", project?}: the
-        /// page field compiled as the page compiler would, nothing run: {ok,
-        /// errors: [{code, name, message, line, column}], warnings: [{kind, name, message, line, column}]} (kind
-        /// "tag": an undefined tag; "page": fixed text naming no page). An editor checks what is
-        /// typed in a sheet.</summary>
+        /// <summary>ctsim/checkExpression {text, kind? = "expression" | "range" | "display" | "command", project?,
+        /// inputs?}: the page field compiled as the page compiler would, nothing run: {ok,
+        /// errors: [{code, name, message, line, column}], warnings: [{kind, name, message, line, column}] (kind
+        /// "tag": an undefined tag; "page": fixed text naming no page), vba: true when the field is CiVBA,
+        /// which is not checked}. An editor checks what is typed in a sheet.</summary>
         private void CheckExpression(Client c, JsonValue req, JsonValue a)
         {
             string text = Str(a, "text");
@@ -1981,7 +1997,8 @@ namespace CicodeSim.Host
                 kind = "expression";
             if (kind != "expression" && kind != "range" && kind != "display" && kind != "command")
                 throw new ArgumentException("kind must be expression, range, display or command");
-            var body = Simulation.CheckField(text, kind, project);
+            var inputs = new Compiler.Semantics.UnknownNames(Names(a, "inputs"));
+            var body = Simulation.CheckField(text, kind, project, inputs);
             Ok(c.Sink, req, body);
         }
 

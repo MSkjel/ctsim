@@ -199,11 +199,14 @@ namespace CicodeSim.Compiler.Codegen
         public TagRow? EquipItem(string name) =>
             _items.TryGetValue(Lexer.NameKey(name), out var r) ? r : null;
 
+        /// <summary>The row of the tag or Equip.Item of exactly this name, null when none.</summary>
+        public TagRow? Named(string name) => Variable(name) ?? LocalVariable(name) ?? EquipItem(name);
+
         /// <summary>The row a (possibly dotted) reference reads: the tag itself, the tag of a
         /// 'Tag.item', or an Equip.Item's tag.</summary>
         public TagRow? Lookup(string name)
         {
-            var r = Variable(name) ?? LocalVariable(name) ?? EquipItem(name);
+            var r = Named(name);
             if (r != null)
                 return r;
             int k = name.LastIndexOf('.');

@@ -1911,8 +1911,14 @@ namespace CicodeSim.Sim
         private readonly Compiler.Codegen.CheckSource _checks;
 
         /// <summary>Check a page field against the project as it is on disk (any thread: a unit
-        /// compiled again for it does not hold the simulation).</summary>
-        public JsonValue CheckField(string text, string kind, string project)
+        /// compiled again for it does not hold the simulation). <paramref name="inputs"/> = the names
+        /// a genie's inputs make in it.</summary>
+        public JsonValue CheckField(
+            string text,
+            string kind,
+            string project,
+            Compiler.Semantics.UnknownNames? inputs = null
+        )
         {
             var body = JsonValue.NewObject();
             var errors = JsonValue.NewArray();
@@ -1929,14 +1935,17 @@ namespace CicodeSim.Sim
                 body.Set("warnings", JsonValue.NewArray());
                 return body;
             }
-            return Invoke(() => CheckField(src, text, kind, project));
+            return Invoke(() =>
+                CheckField(src, text, kind, project, inputs ?? Compiler.Semantics.UnknownNames.None)
+            );
         }
 
         private JsonValue CheckField(
             Compiler.Codegen.SourceLibrary src,
             string text,
             string kind,
-            string project
+            string project,
+            Compiler.Semantics.UnknownNames inputs
         )
         {
             var body = JsonValue.NewObject();
@@ -1946,18 +1955,36 @@ namespace CicodeSim.Sim
             var res = unit.CompileField(
                 text ?? "",
                 kind,
-                project.Length > 0 ? UnitProject(unit, project) : ProjectName
+                project.Length > 0 ? UnitProject(unit, project) : ProjectName,
+                inputs: inputs
             );
             foreach (var d in res.Errors)
                 errors.Add(CheckError(d.Code, d.Name, d.Message, d.Line, d.Col));
             var warnings = JsonValue.NewArray();
-            if (errors.Count == 0 && res.Node != null)
+            bool alwaysTrue = false;
+            if (errors.Count == 0 && res.Node != null && !res.IsVba)
             {
                 // the code generation finds what the parse cannot (a function with the wrong
                 // number of arguments); a name it takes for a tag that the project does not
                 // define compiles (the runtime looks it up when the page runs: error 424 then)
                 // and is a warning here
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var memo = new Dictionary<string, bool>(StringComparer.Ordinal);
+                Compiler.Semantics.FieldNames read;
+                lock (unit)
+                    read = Compiler
+                        .Semantics.NameArgs.For(unit, WorldBuiltins.ArgRole)
+                        .Read(res.Node, (prim, name) =>
+                            !inputs.In(name) && TagMissing(src, prim, name, memo)
+                        );
+                alwaysTrue = read.AlwaysTrue && !inputs.Any;
+                var names = new List<Compiler.Syntax.Name>();
+                Compiler.Semantics.NameArgs.Visit(res.Node, e =>
+                {
+                    if (e is Compiler.Syntax.Name n && n.Ref is Compiler.Syntax.TagRefName)
+                        names.Add(n);
+                });
+                var tagsNamed = new List<string>();
                 try
                 {
                     Compiler.Codegen.FunctionCode fc;
@@ -1970,57 +1997,51 @@ namespace CicodeSim.Sim
                                 ? Compiler.Codegen.PageFieldKind.Command
                                 : Compiler.Codegen.PageFieldKind.Expression
                         );
-                    var names = new List<Compiler.Syntax.Name>();
-                    Compiler.Semantics.NameArgs.Visit(res.Node, e =>
-                    {
-                        if (e is Compiler.Syntax.Name n && n.Ref is Compiler.Syntax.TagRefName)
-                            names.Add(n);
-                    });
                     foreach (var ins in fc.Code.Ins)
-                    {
-                        if (
-                            !(ins.Ref is Compiler.Codegen.TagKey tk)
-                            || tk.Tag.Length == 0
-                            || !seen.Add(tk.Tag)
-                        )
-                            continue;
-                        if (
-                            HasAssociation(tk.Tag)
-                            || tags.Lookup(tk.Tag) != null
-                            || unit.TagDefined(tk.Tag).defined // an alarm's property
-                        )
-                            continue;
-                        var at = names.Find(n =>
-                            string.Equals(
-                                ((Compiler.Syntax.TagRefName)n.Ref!).Name,
-                                tk.Tag,
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        );
-                        warnings.Add(NameWarning("tag", tk.Tag, at != null ? res.Position(at) : (0, 0)));
-                    }
+                        if (ins.Ref is Compiler.Codegen.TagKey tk && tk.Tag.Length > 0)
+                            tagsNamed.Add(tk.Tag);
                 }
                 catch (Compiler.Codegen.CodegenException e)
                 {
-                    errors.Add(CheckError(0, "", e.Message, 0, 0));
+                    // (a function or a type that an input gives: no code can be made of it yet)
+                    if (inputs.Any)
+                        foreach (var n in names)
+                            tagsNamed.Add(((Compiler.Syntax.TagRefName)n.Ref!).Name);
+                    else
+                        errors.Add(CheckError(0, "", e.Message, 0, 0));
+                }
+                foreach (string tag in tagsNamed)
+                {
+                    if (
+                        read.Guarded.Contains(tag)
+                        || !seen.Add(tag)
+                        || HasAssociation(tag)
+                        || inputs.Make(tag)
+                        || tags.Named(tag) != null
+                        || unit.TagDefined(tag).defined // an alarm's property
+                    )
+                        continue;
+                    var at = names.Find(n =>
+                        string.Equals(
+                            ((Compiler.Syntax.TagRefName)n.Ref!).Name,
+                            tag,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    );
+                    warnings.Add(NameWarning("tag", tag, at != null ? res.Position(at) : (0, 0)));
                 }
                 if (errors.Count == 0)
                 {
-                    // each name once
-                    List<Compiler.Semantics.NameUse> uses;
-                    lock (unit)
-                        uses = Compiler
-                            .Semantics.NameArgs.For(unit, WorldBuiltins.ArgRole)
-                            .Literals(res.Node);
+                    // each name once, a use that raises its error before one that does not
                     var seenPages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var u in uses)
+                    foreach (var u in System.Linq.Enumerable.OrderBy(read.Literals, x => x.Handled))
                     {
                         string name = Project.CitectText.Trim(u.Literal.Value);
-                        var names = u.Role == Compiler.Semantics.NameRole.Page ? seenPages : seen;
-                        if (names.Contains(name) || !FixedNameMissing(src, u, name, null))
+                        var known = u.Role == Compiler.Semantics.NameRole.Page ? seenPages : seen;
+                        if (known.Contains(name) || inputs.In(name) || !FixedNameMissing(src, u, name, memo))
                             continue;
-                        names.Add(name);
-                        warnings.Add(NameWarning(Kind(u), name, res.Position(u.Literal)));
+                        known.Add(name);
+                        warnings.Add(NameWarning(Kind(u), name, res.Position(u.Literal), u.Handled));
                     }
                 }
             }
@@ -2036,13 +2057,18 @@ namespace CicodeSim.Sim
             body.Set("ok", JsonValue.Of(errors.Count == 0));
             body.Set("errors", errors);
             body.Set("warnings", ordered);
+            if (alwaysTrue)
+                body.Set("alwaysTrue", JsonValue.True);
+            if (res.IsVba)
+                body.Set("vba", JsonValue.True);
             return body;
         }
 
-        /// <summary>The fixed text in the functions of the unit's .ci files (of one project, when
-        /// given) that reaches a page or tag argument and names no page / tag of the project, as
-        /// ctsim/checkExpression warns about it in a field, every occurrence; and the unit's
-        /// compile errors (of that project).</summary>
+        /// <summary>The names in the functions of the unit's .ci files (of one project, when given)
+        /// that are no tag of the project (the compiler's W1007 and W1011), and the fixed text that
+        /// reaches a page or tag argument and names no page / tag of the project, as
+        /// ctsim/checkExpression warns about them in a field, every occurrence; and the unit's
+        /// compile errors (of that project, and the first of a project it includes).</summary>
         public JsonValue CheckFunctions(string project)
         {
             var src = CheckedSource();
@@ -2051,16 +2077,14 @@ namespace CicodeSim.Sim
 
         private JsonValue CheckFunctions(Compiler.Codegen.SourceLibrary src, string project)
         {
-            var unit = src.Unit;
+            var unit = src.ForCheck();
             string only = project.Length > 0 ? UnitProject(unit, project) : "";
             bool Wanted(string p) => only.Length == 0 || p == only;
-            var found =
-                new List<(
-                    Compiler.Semantics.SourceFile File,
-                    string Function,
-                    Compiler.Semantics.NameUse Use
-                )>();
+            var found = new List<NameFound>();
             List<Compiler.Semantics.Diagnostic> diags;
+            Compiler.Semantics.Diagnostic? included = null;
+            var memo = new Dictionary<string, bool>(StringComparer.Ordinal);
+            bool Missing(string prim, string name) => TagMissing(src, prim, name, memo);
             lock (unit)
             {
                 var args = Compiler.Semantics.NameArgs.For(unit, WorldBuiltins.ArgRole);
@@ -2068,45 +2092,96 @@ namespace CicodeSim.Sim
                 {
                     if (!Wanted(f.Project.Name))
                         continue;
-                    foreach (var item in f.Module.Items)
-                        if (item is Compiler.Syntax.FunctionDef fd)
-                            foreach (var u in args.Literals(fd.Body))
-                                found.Add((f, fd.Name, u));
+                    var undefined = f.Pass2.FindAll(d => d.Code == 1007 || d.Code == 1011);
+                    var here = new List<NameFound>();
+                    foreach (var fd in f.Module.Functions)
+                    {
+                        var read = args.Read(fd.Body, Missing);
+                        foreach (var u in read.Literals)
+                            here.Add(new NameFound(f, fd.Name, u.Literal.Pos, use: u));
+                        var said = new HashSet<(int, string)>();
+                        foreach (var d in undefined)
+                            if (
+                                d.Pos >= fd.Pos
+                                && d.Pos <= fd.EndPos
+                                && !read.Guarded.Contains(d.Context)
+                                && said.Add((d.Pos, Compiler.Syntax.Lexer.NameKey(d.Context)))
+                            )
+                                here.Add(new NameFound(f, fd.Name, d.Pos, tag: d.Context));
+                    }
+                    found.AddRange(System.Linq.Enumerable.OrderBy(here, x => x.Pos));
                 }
-                diags = unit.Errors();
+                diags = only.Length > 0 ? unit.Errors(only) : unit.Errors();
+                if (only.Length > 0)
+                    included = unit.IncludedError(only);
             }
-            var memo = new Dictionary<string, bool>(StringComparer.Ordinal);
             var warnings = JsonValue.NewArray();
-            foreach (var (f, function, u) in found)
+            foreach (var x in found)
             {
-                string name = Project.CitectText.Trim(u.Literal.Value);
-                if (!FixedNameMissing(src, u, name, memo))
-                    continue;
-                var lines = f.Module.Lines;
+                string kind = "tag",
+                    name = x.Tag;
+                if (x.Use is Compiler.Semantics.NameUse u)
+                {
+                    kind = Kind(u);
+                    name = Project.CitectText.Trim(u.Literal.Value);
+                    if (!FixedNameMissing(src, u, name, memo))
+                        continue;
+                }
+                var lines = x.File.Module.Lines;
                 var w = NameWarning(
-                    Kind(u),
+                    kind,
                     name,
-                    lines != null && u.Literal.Pos >= 0 ? lines.LineCol(u.Literal.Pos) : (0, 0)
+                    lines != null && x.Pos >= 0 ? lines.LineCol(x.Pos) : (0, 0),
+                    x.Use?.Handled ?? false
                 );
-                w.Set("file", JsonValue.Of(f.Path));
-                w.Set("function", JsonValue.Of(function));
-                w.Set("project", JsonValue.Of(f.Project.Name));
+                w.Set("file", JsonValue.Of(x.File.Path));
+                w.Set("function", JsonValue.Of(x.Function));
+                w.Set("project", JsonValue.Of(x.File.Project.Name));
                 warnings.Add(w);
             }
             var errors = JsonValue.NewArray();
             foreach (var d in diags)
-            {
-                if (!Wanted(d.Project))
-                    continue;
-                var e = CheckError(d.Code, d.Name, d.Message, d.Line, d.Col);
-                e.Set("file", JsonValue.Of(d.File));
-                e.Set("project", JsonValue.Of(d.Project));
-                errors.Add(e);
-            }
+                errors.Add(FileError(d));
             var body = JsonValue.NewObject();
             body.Set("warnings", warnings);
             body.Set("errors", errors);
+            if (included != null)
+                body.Set("included", FileError(included));
             return body;
+
+            static JsonValue FileError(Compiler.Semantics.Diagnostic d)
+            {
+                var e = CheckError(d.Code, d.Name, d.Message, d.Line, d.Col);
+                e.Set("file", JsonValue.Of(d.File));
+                e.Set("project", JsonValue.Of(d.Project));
+                return e;
+            }
+        }
+
+        /// <summary>A name in a function of a .ci file: a tag the project does not define, or the
+        /// fixed text of a page or tag argument (<see cref="Use"/>).</summary>
+        private sealed class NameFound
+        {
+            public readonly Compiler.Semantics.SourceFile File;
+            public readonly string Function;
+            public readonly int Pos;
+            public readonly string Tag;
+            public readonly Compiler.Semantics.NameUse? Use;
+
+            public NameFound(
+                Compiler.Semantics.SourceFile file,
+                string function,
+                int pos,
+                string tag = "",
+                Compiler.Semantics.NameUse? use = null
+            )
+            {
+                File = file;
+                Function = function;
+                Pos = pos;
+                Tag = tag;
+                Use = use;
+            }
         }
 
         /// <summary>The project of the compiled unit a check asks for, by its name or its folder's.</summary>
@@ -2157,9 +2232,10 @@ namespace CicodeSim.Sim
         }
 
         /// <summary>A check's warning about a tag or page the project lacks: {kind, name,
-        /// message, line, column}, and simulated: true on a tag the simulator stands in for
-        /// (simulateUndefined): the running simulation hides the fault, the project still has it.</summary>
-        private JsonValue NameWarning(string kind, string name, (int line, int col) at)
+        /// message, line, column}, handled: true on a tag only looked up with errors off, and
+        /// simulated: true on a tag the simulator stands in for (simulateUndefined): the running
+        /// simulation hides the fault, the project still has it.</summary>
+        private JsonValue NameWarning(string kind, string name, (int line, int col) at, bool handled = false)
         {
             var one = JsonValue.NewObject();
             one.Set("kind", JsonValue.Of(kind));
@@ -2171,11 +2247,13 @@ namespace CicodeSim.Sim
                         ? "the project has no page " + name + " (the runtime cannot display it)"
                         : "the project does not define the tag "
                             + name
-                            + " (the runtime raises error 424 for it)"
+                            + (handled ? "" : " (the runtime raises error 424 for it)")
                 )
             );
             one.Set("line", JsonValue.Of((long)at.line));
             one.Set("column", JsonValue.Of((long)at.col));
+            if (handled)
+                one.Set("handled", JsonValue.True);
             if (kind == "tag" && World.Tags.SimulateUndefined)
                 one.Set("simulated", JsonValue.True);
             return one;
@@ -2190,25 +2268,32 @@ namespace CicodeSim.Sim
             Compiler.Codegen.SourceLibrary src,
             Compiler.Semantics.NameUse u,
             string name,
-            Dictionary<string, bool>? memo
+            Dictionary<string, bool> memo
         )
         {
-            bool page = u.Role == Compiler.Semantics.NameRole.Page;
-            bool ass = !page && string.Equals(u.Primitive, "Ass", StringComparison.OrdinalIgnoreCase);
+            if (u.Role != Compiler.Semantics.NameRole.Page)
+                return TagMissing(src, u.Primitive, name, memo);
+            string key = "p:" + Project.CitectText.Lower(name);
+            if (!memo.TryGetValue(key, out bool missing))
+                memo[key] = missing = !HasAssociation(name) && !Pages.InProject(name);
+            return missing;
+        }
+
+        private bool TagMissing(
+            Compiler.Codegen.SourceLibrary src,
+            string primitive,
+            string name,
+            Dictionary<string, bool> memo
+        )
+        {
+            bool ass = string.Equals(primitive, "Ass", StringComparison.OrdinalIgnoreCase);
             var db = World.Tags;
-            string key =
-                (
-                    page ? "p:"
-                    : ass ? "a:"
-                    : "t:"
-                ) + Project.CitectText.Lower(name);
-            if (memo != null && memo.TryGetValue(key, out bool known))
+            string key = (ass ? "a:" : "t:") + Project.CitectText.Lower(name);
+            if (memo.TryGetValue(key, out bool known))
                 return known;
             bool missing;
             if (HasAssociation(name))
                 missing = false;
-            else if (page)
-                missing = !Pages.PageExists(name);
             else if (!ReferenceEquals(src, Live.Source) && src.Unit.TagDefined(name).defined)
                 // a tag added since the simulation started
                 missing = false;
@@ -2227,8 +2312,7 @@ namespace CicodeSim.Sim
                     && CicodeSim.World.TrendTags.Of(World).Find(name) == null;
             else
                 missing = !db.NotUsed(() => db.Resolve(name, "", "", "")).Found;
-            if (memo != null)
-                memo[key] = missing;
+            memo[key] = missing;
             return missing;
         }
 

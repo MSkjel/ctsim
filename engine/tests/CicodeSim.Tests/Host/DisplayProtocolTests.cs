@@ -134,7 +134,8 @@ namespace CicodeSim.Tests.Host
                         Assert.True(hello["capabilities"]["checkFunctions"].Bool);
                         var fns = c.Ok("ctsim/checkFunctions");
                         Assert.Equal(0, fns["errors"].Count);
-                        Assert.Equal(0, fns["warnings"].Count);
+                        // (Include names a page that only some projects have)
+                        Assert.DoesNotContain(fns["warnings"].Items, w => w["project"].Str != "Include");
                         var ok = c.Ok("ctsim/checkExpression", Args(("text", "IntToStr(1 + 2)")));
                         Assert.True(ok["ok"].Bool);
                         Assert.Equal(0, ok["errors"].Count);

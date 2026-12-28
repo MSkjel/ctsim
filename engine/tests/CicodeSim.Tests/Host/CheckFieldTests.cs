@@ -253,6 +253,29 @@ namespace CicodeSim.Tests.Host
         }
 
         [ProjectFact]
+        public void ATagsUnknownItemIsAnUndefinedTag()
+        {
+            using (var sim = SimTestUtil.Start(SimCorpus.Example, clock: "paused"))
+            {
+                var (tag, item) = sim.Invoke(() =>
+                {
+                    var t = sim
+                        .World.Tags.Tables()
+                        .SelectMany(x => Enumerable.Range(0, x.Count).Select(x.Definition))
+                        .First(x => x.Equip.Length > 0 && x.Item.Length > 0);
+                    return (t.Name, t.Equip + "." + t.Item);
+                });
+                foreach (string name in new[] { tag, item })
+                {
+                    foreach (string rest in new[] { "", ".V", ".Q", ".Field", ".Field.VT", ".OverrideMode" })
+                        Assert.Empty(Warnings(sim, name + rest, "display"));
+                    foreach (string rest in new[] { ".NoSuchItem", ".V.NoSuchItem", ".Field.NoSuchItem" })
+                        Assert.Equal(new[] { Tag(1, name + rest) }, Warnings(sim, name + rest, "display"));
+                }
+            }
+        }
+
+        [ProjectFact]
         public void ARangeIsReadOnlyWhereTheFieldTakesOne()
         {
             using (var sim = SimTestUtil.Start(SimCorpus.Example, clock: "paused"))

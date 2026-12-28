@@ -207,6 +207,20 @@ namespace CicodeSim.Tests.Host
         }
 
         [ProjectFact]
+        public void ACheckTakesThePagesFromThePageList()
+        {
+            // renamed since the last compile: the .RDB of the old name is still there
+            WriteDbf(Path.Combine(_dir, "pages.dbf"), F(16, "NAME"), new[] { Row(("NAME", "Renamed")) });
+            File.WriteAllText(Path.Combine(_dir, "Before.RDB"), "x");
+            using (var sim = SimTestUtil.Start(_dir, compile: CodeSource.All))
+            {
+                Assert.Empty(Check(sim, "_PageDisplay(\"Renamed\")")["warnings"].Items);
+                var w = Assert.Single(Check(sim, "_PageDisplay(\"Before\")")["warnings"].Items);
+                Assert.Equal("Before", w["name"].Str);
+            }
+        }
+
+        [ProjectFact]
         public void AVeryLongExpressionIsChecked()
         {
             string sum = "1" + string.Concat(Enumerable.Repeat("+1", 300000));
